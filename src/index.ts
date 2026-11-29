@@ -177,7 +177,7 @@ cli
   );
 
 cli.help();
-cli.version("1.7.2");
+cli.version("1.7.3");
 
 cli.on("command:*", () => {
   console.error(pc.red(`Unknown command: ${cli.args.join(" ")}`));

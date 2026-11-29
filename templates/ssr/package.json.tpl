@@ -13,10 +13,10 @@
     "analyze": "sibujs analyze"
   },
   "dependencies": {
-    "sibujs": "^4.15.4"{{SIBUJS_UI_DEP}}{{TAILWIND_DEPS}}
+    "sibujs": "^4.15.5"{{SIBUJS_UI_DEP}}{{TAILWIND_DEPS}}
   },
   "devDependencies": {
-    "sibujs-cli": "^1.7.2",
+    "sibujs-cli": "^1.7.3",
     "typescript": "~6.0.3",
     "vite": "^8.3.1"
   },

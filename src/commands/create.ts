@@ -249,7 +249,7 @@ export async function create(name?: string, options: CreateOptions = {}) {
 
   const replacements: Record<string, string> = {
     NAME: pkgName,
-    SIBUJS_UI_DEP: useUi ? `,\n    "sibujs-ui": "^1.10.3"` : "",
+    SIBUJS_UI_DEP: useUi ? `,\n    "sibujs-ui": "^1.10.4"` : "",
     TAILWIND_DEPS: useTailwind ? `,\n    "@tailwindcss/vite": "^4.3.3",\n    "tailwindcss": "^4.3.3"` : "",
     TAILWIND_IMPORT: useTailwind ? `import tailwindcss from "@tailwindcss/vite";\n` : "",
     TAILWIND_PLUGIN: useTailwind ? "\n    tailwindcss(),\n  " : "",

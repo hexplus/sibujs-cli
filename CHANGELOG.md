@@ -6,6 +6,16 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.7.4] — 2026-11-30
+
+### Changed — new projects start on sibujs 4.15.6
+
+`sibujs create` scaffolds every template (default, `--prerender`, `--ssr`) with
+`sibujs ^4.15.6` and `sibujs-cli ^1.7.4`, and `--ui` adds `sibujs-ui ^1.10.4`.
+Existing projects are unaffected.
+
+---
+
 ## [1.7.3] — 2026-11-29
 
 ### Changed — new projects start on sibujs 4.15.5

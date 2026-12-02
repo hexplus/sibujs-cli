@@ -6,6 +6,17 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.8.1] - 2026-12-01
+
+### Changed: new projects start on sibujs 5.0.1
+
+`sibujs create` scaffolds every template (default, `--prerender`, `--ssr`) with
+`sibujs ^5.0.1` and `sibujs-cli ^1.8.1`, and `--ui` adds `sibujs-ui ^1.11.1`.
+The templates are otherwise unchanged. The `sibujs analyze` sizes still hold:
+the 5.0.1 bundles measure the same as 5.0.0.
+
+---
+
 ## [1.8.0] - 2026-12-01
 
 ### Changed: new projects start on sibujs 5.0

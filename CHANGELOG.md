@@ -6,6 +6,25 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.8.2] - 2026-12-03
+
+### Changed: new projects start on sibujs 5.0.2
+
+`sibujs create` scaffolds every template (default, `--prerender`, `--ssr`) with
+`sibujs ^5.0.2` and `sibujs-cli ^1.8.2`, and `--ui` adds `sibujs-ui ^1.11.2`.
+The templates are otherwise unchanged.
+
+### Changed: `sibujs analyze` sizes re-measured on sibujs 5.0.2
+
+- The base every app pays (core plus rendering) is now 17.1 KB min+gzip. It was
+  16.8 KB on 5.0.0.
+- The entry-point rows (charged for `import * as` imports) are re-measured. The
+  largest changes are `sibujs/plugins`, from 45.2 KB to 47.7 KB, and
+  `sibujs-ui`, from 132.6 KB (1.11.0) to 137.4 KB (1.11.2).
+- The per-feature cost for named imports is unchanged.
+
+---
+
 ## [1.8.1] - 2026-12-01
 
 ### Changed: new projects start on sibujs 5.0.1

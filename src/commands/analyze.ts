@@ -4,7 +4,7 @@ import pc from "picocolors";
 
 // Module sizes in KB, minified + gzipped.
 //
-// Measured against sibujs 5.0.0 / sibujs-ui 1.11.0 with esbuild (bundle +
+// Measured against sibujs 5.0.2 / sibujs-ui 1.11.2 with esbuild (bundle +
 // minify, gzip -9, `__SIBU_DEV__: false`). The entry-point rows are the MARGINAL
 // cost of adding that entry on top of the root package, not its standalone
 // size, because this command adds them to the per-import estimates below
@@ -13,30 +13,30 @@ import pc from "picocolors";
 //
 // For reference, the standalone figures are larger than the marginal ones
 // (sibujs/plugins is far larger alone than on top of the root), and the root
-// package is 35.3 KB for `import * as`. 5.0 removed the `sibujs/ui` entry.
+// package is 36.2 KB for `import * as`. 5.0 removed the `sibujs/ui` entry.
 //
 // Re-measure when the framework's dependency graph changes.
 const MODULE_SIZES: Record<string, number> = {
   // Root package, whole surface.
-  sibujs: 35.3,
+  sibujs: 36.2,
   // Entry points: marginal cost over the root.
-  "sibujs/extras": 76.4,
-  "sibujs/plugins": 45.2,
+  "sibujs/extras": 77.5,
+  "sibujs/plugins": 47.7,
   // Build tooling runs in Node and never reaches the browser bundle.
   "sibujs/build": 0,
-  "sibujs/testing": 45.5,
-  "sibujs/data": 9.7,
-  "sibujs/browser": 11.2,
-  "sibujs/patterns": 5.6,
-  "sibujs/motion": 2.0,
+  "sibujs/testing": 47.0,
+  "sibujs/data": 10.0,
+  "sibujs/browser": 11.0,
+  "sibujs/patterns": 5.7,
+  "sibujs/motion": 2.1,
   "sibujs/widgets": 1.9,
-  "sibujs/ssr": 42.8,
-  "sibujs/devtools": 6.8,
-  "sibujs/performance": 5.3,
+  "sibujs/ssr": 44.3,
+  "sibujs/devtools": 7.0,
+  "sibujs/performance": 5.4,
   "sibujs/ecosystem": 2.7,
   // sibujs-ui, marginal over the root. Tree-shakes hard: a single component
   // such as { Button } costs about 20 KB of this once its primitives land.
-  "sibujs-ui": 132.6,
+  "sibujs-ui": 137.4,
   // Individual named imports (tree-shaken sizes)
   signal: 0.3,
   effect: 0.2,
@@ -89,12 +89,12 @@ const MODULE_SIZES: Record<string, number> = {
 // tree-shaken cost is the factory (~0.3 KB) + ~0 per additional tag.
 // The reactivity core plus the rendering path (tag factories + mount) that any
 // SibuJS app pulls in on its first import, measured as the default scaffold
-// bundled on sibujs 5.0.0: 16.8 KB min+gzip (it was 35.0 KB on 4.14.0, before
+// bundled on sibujs 5.0.2: 17.1 KB min+gzip (it was 35.0 KB on 4.14.0, before
 // the published build's dev code and load-time setup stopped leaking into
 // bundles). The per-import rows below are marginal costs ON TOP of this, which
 // is why they are small. Without this base the total came out ~10x under what
 // a real bundle weighs.
-const BASE_RUNTIME_SIZE = 16.8;
+const BASE_RUNTIME_SIZE = 17.1;
 
 // Marginal cost of one named import from a sub-entry (sibujs/plugins, …) or
 // from sibujs-ui. Calibrated against four scaffolded apps built with Vite 8 on

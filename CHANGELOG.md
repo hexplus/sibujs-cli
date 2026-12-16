@@ -46,7 +46,8 @@ that Vite command. With `--ssr <entry>`, an `--outDir` after `--` replaces
 `dist-server/`. Each value stays one argument and no shell is involved.
 `--mode` and `--config` are passed as typed (`--mode 010` stays `010`); a value
 that is empty or starts with `-`, or either flag given twice, exits with code 1
-before Vite starts. So does a flag sibujs passes to Vite (`--mode`, `--config`,
+before Vite starts, as does a `--host` or `--ssr` value that starts with `-`
+(`--host=--` would make Vite drop every flag after it). So does a flag sibujs passes to Vite (`--mode`, `--config`,
 `--port`, `--host`, `--ssr`) that the `--` arguments set again, in any spelling
 (`sibujs build --mode staging -- -m=production`), since Vite would silently
 keep one of the two values, and a second `--` among the `--` arguments, after

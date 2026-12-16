@@ -574,7 +574,8 @@ command's own flags (`--port`, `--host`, `--ssr`), then `--mode`, then
 `--config`. A package with several Vite apps can therefore run each one
 (`sibujs dev --config apps/admin/vite.config.ts`). A `--mode` or `--config` value
 that is empty or starts with `-` is rejected before Vite starts, since Vite would
-read it as another flag.
+read it as another flag. So is a `--host` address or a `--ssr` entry that starts
+with `-` (`--host=--` would otherwise make Vite drop every flag after it).
 
 `--port` is validated before anything is spawned: it must be a plain integer
 from 1 to 65535. `0`, negatives, decimals, values above 65535, empty values and

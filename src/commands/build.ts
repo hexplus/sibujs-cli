@@ -24,6 +24,9 @@ export interface BuildOptions extends ViteForwardOptions {
 export function build(options: BuildOptions, runnerOptions: RunViteOptions = {}) {
   const own: string[] = [];
   if (typeof options.ssr === "string") {
+    // Vite would read an entry such as `--` or `-m` as a flag; a `--` would
+    // also make it drop `--outDir` and every flag after it.
+    if (options.ssr.startsWith("-")) exitOnInvalidForwardArg("--ssr", options.ssr);
     own.push("--ssr", options.ssr);
     if (!passthroughHas(options, "--outDir")) own.push("--outDir", "dist-server");
   } else if (options.ssr) own.push("--ssr");

@@ -345,15 +345,22 @@ export function buildForwardArgs(
   return args;
 }
 
+/** What each flag whose value can be refused expects, for the error message. */
+const EXPECTED_VALUE = {
+  "--mode": "a non-empty mode name",
+  "--config": "a non-empty config file path",
+  "--host": "a host address",
+  "--ssr": "a server entry path",
+} as const;
+
 /**
- * The `onInvalid` handler the commands give {@link buildForwardArgs}: print
- * what was wrong and exit with code 1 before anything is spawned.
+ * The `onInvalid` handler the commands give {@link buildForwardArgs}, and the
+ * one for a `--host` or `--ssr` value Vite would read as a flag: print what was
+ * wrong and exit with code 1 before anything is spawned.
  */
-export function exitOnInvalidForwardArg(flag: "--mode" | "--config", value: string): never {
+export function exitOnInvalidForwardArg(flag: keyof typeof EXPECTED_VALUE, value: string): never {
   console.error(`${pc.red("✖")} Invalid ${flag} ${pc.yellow(JSON.stringify(value))}.`);
-  console.error(
-    `  Expected a non-empty ${flag === "--mode" ? "mode name" : "config file path"} that does not start with "-".`,
-  );
+  console.error(`  Expected ${EXPECTED_VALUE[flag]} that does not start with "-".`);
   process.exit(1);
 }
 
@@ -362,11 +369,15 @@ export function exitOnInvalidForwardArg(flag: "--mode" | "--config", value: stri
  *
  * `host` is passed through verbatim as a single argv element: Vite decides what
  * is a valid interface, and no value of it can become executable syntax here.
- * An invalid port is a hard failure rather than something quietly dropped.
+ * A host that starts with `-` (`--host=--`, `--host=-m`) is refused through
+ * `onInvalidHost`: Vite would read it as another flag, and a `--` would make
+ * it drop every flag after it. An invalid port is a hard failure rather than
+ * something quietly dropped.
  */
 export function buildServerArgs(
   options: { port?: number | string; host?: string | boolean },
   onInvalidPort: (value: string) => never,
+  onInvalidHost: (value: string) => never = (value) => exitOnInvalidForwardArg("--host", value),
 ): string[] {
   const args: string[] = [];
 
@@ -379,6 +390,7 @@ export function buildServerArgs(
   if (options.host === true) {
     args.push("--host");
   } else if (typeof options.host === "string" && options.host.length > 0) {
+    if (options.host.startsWith("-")) onInvalidHost(options.host);
     args.push("--host", options.host);
   }
 

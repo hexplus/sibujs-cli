@@ -547,6 +547,31 @@ describe("a flag sibujs passes is not set again after --", () => {
     expect(output).toContain("A second -- is not passed to Vite");
   });
 
+  it.each([
+    ["dev --host=-- --mode staging", "Invalid --host", (o: never) => dev({ host: "--", mode: "staging" }, o)],
+    ["dev --host=-m", "Invalid --host", (o: never) => dev({ host: "-m", passthrough: ["apps/admin"] }, o)],
+    ["preview --host=-- --port 5000", "Invalid --host", (o: never) => preview({ host: "--", port: 5000 }, o)],
+    ["build --ssr=-- --mode staging", "Invalid --ssr", (o: never) => build({ ssr: "--", mode: "staging" }, o)],
+    ["build --ssr=-m", "Invalid --ssr", (o: never) => build({ ssr: "-m", passthrough: ["--sourcemap"] }, o)],
+  ])("%s exits before Vite starts: Vite would read the value as a flag", (_name, message, run) => {
+    const output = refused((o) => run(o as never));
+    expect(output).toContain(message);
+    expect(output).toContain('that does not start with "-"');
+  });
+
+  it("buildServerArgs refuses a host that starts with - through onInvalidHost", () => {
+    const onInvalidHost = vi.fn((value: string): never => {
+      throw new Error(`invalid host ${value}`);
+    });
+    const onInvalidPort = (): never => {
+      throw new Error("unexpected");
+    };
+    expect(() => buildServerArgs({ host: "--" }, onInvalidPort, onInvalidHost)).toThrow("invalid host --");
+    expect(() => buildServerArgs({ host: "-x" }, onInvalidPort, onInvalidHost)).toThrow("invalid host -x");
+    expect(buildServerArgs({ host: "a-b.local" }, onInvalidPort, onInvalidHost)).toEqual(["--host", "a-b.local"]);
+    expect(onInvalidHost).toHaveBeenCalledTimes(2);
+  });
+
   it("dev --config and preview --port refuse the same flag after --", () => {
     expect(refused((o) => dev({ config: "a.ts", passthrough: ["build", "-c=b.ts"] }, o))).toContain(
       "--config is given twice",
@@ -625,6 +650,9 @@ describe("the CLI boundary: --port, --mode, --config and -- arguments", () => {
     [["preview", "--config", "a.ts", "--", "-c", "b.ts"], "--config is given twice"],
     [["build", "--mode", "staging", "--", "--"], "A second -- is not passed to Vite"],
     [["dev", "--", "--strictPort", "--", "--port", "4000"], "A second -- is not passed to Vite"],
+    [["dev", "--host=--", "--mode", "staging"], "Invalid --host"],
+    [["preview", "--host=-m", "--port", "5000"], "Invalid --host"],
+    [["build", "--ssr=--", "--mode", "staging"], "Invalid --ssr"],
   ])("%j exits with code 1 before Vite starts", (argv, message) => {
     const result = runCli(argv);
     expect(result.code).toBe(1);

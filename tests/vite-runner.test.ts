@@ -309,6 +309,18 @@ describe("--mode, --config and -- pass-through reach Vite", () => {
     expect(calls[1].args).toEqual([FAKE_VITE, "build", "apps/admin", "--ssr"]);
   });
 
+  it.each([
+    [["--outDir", "build/server"]],
+    [["--outDir=build/server"]],
+    [["--out-dir", "build/server"]],
+    [["--out-dir=build/server"]],
+  ])("build --ssr <entry> -- %j keeps that output directory, without --outDir dist-server", (passthrough) => {
+    const { calls, options } = runner();
+    build({ ssr: "src/entry-server.ts", passthrough }, options);
+    expect(calls[0].args).toEqual([FAKE_VITE, "build", ...passthrough, "--ssr", "src/entry-server.ts"]);
+    expect(calls[0].args).not.toContain("dist-server");
+  });
+
   it("build --ssr <entry> leaves out its --outDir dist-server when -- gives an --outDir", () => {
     const { calls, options } = runner();
     build({ ssr: "src/entry-server.ts", passthrough: ["--outDir", "build/server"] }, options);

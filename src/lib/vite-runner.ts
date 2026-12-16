@@ -213,11 +213,16 @@ export function passthroughArgs(options: ViteForwardOptions): string[] {
 }
 
 /**
- * Whether the pass-through arguments set `flag` themselves (`--outDir x` or
- * `--outDir=x`), so sibujs does not add its own copy.
+ * Whether the pass-through arguments set `flag` themselves, so sibujs does not
+ * add its own copy. Vite reads a camelCase flag in kebab-case too, so
+ * `--outDir` matches `--outDir x`, `--outDir=x`, `--out-dir x` and
+ * `--out-dir=x`.
  */
 export function passthroughHas(options: ViteForwardOptions, flag: string): boolean {
-  return passthroughArgs(options).some((arg) => arg === flag || arg.startsWith(`${flag}=`));
+  const kebab = flag.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+  return passthroughArgs(options).some((arg) =>
+    [flag, kebab].some((spelling) => arg === spelling || arg.startsWith(`${spelling}=`)),
+  );
 }
 
 /**

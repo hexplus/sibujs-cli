@@ -236,7 +236,7 @@ cli
   );
 
 cli.help();
-cli.version("1.8.3");
+cli.version("1.9.0");
 
 cli.on("command:*", () => {
   console.error(pc.red(`Unknown command: ${cli.args.join(" ")}`));

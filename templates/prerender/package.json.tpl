@@ -15,7 +15,7 @@
     "sibujs": "^5.0.3"{{SIBUJS_UI_DEP}}{{TAILWIND_DEPS}}
   },
   "devDependencies": {
-    "sibujs-cli": "^1.8.3",
+    "sibujs-cli": "^1.9.0",
     "typescript": "~6.0.3",
     "vite": "^8.3.1"
   },

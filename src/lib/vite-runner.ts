@@ -221,6 +221,63 @@ export function passthroughHas(options: ViteForwardOptions, flag: string): boole
 }
 
 /**
+ * How Vite spells each flag sibujs adds itself: the long form and Vite's short
+ * alias, if it has one.
+ */
+const VITE_FLAG_SPELLINGS: Readonly<Record<string, readonly string[]>> = {
+  "--port": ["--port"],
+  "--host": ["--host"],
+  "--ssr": ["--ssr"],
+  "--mode": ["--mode", "-m"],
+  "--config": ["--config", "-c"],
+};
+
+/** A flag sibujs adds that the `--` arguments set again. */
+export interface PassthroughConflict {
+  /** The flag as sibujs adds it (`--mode`). */
+  flag: string;
+  /** The `--` argument that sets it again (`-m`, `--mode=production`). */
+  arg: string;
+}
+
+/**
+ * The first flag among `added`, the arguments sibujs passes Vite, that the
+ * `--` arguments also set, in any of Vite's spellings (`--mode x`,
+ * `--mode=x`, `-m x`, `-m=x`). Vite would get the flag twice and keep one
+ * value without a word, so `sibujs build --mode staging -- --mode production`
+ * could build for the wrong environment. A flag set only after `--` is no
+ * conflict.
+ */
+export function passthroughConflict(
+  options: ViteForwardOptions,
+  added: readonly string[],
+): PassthroughConflict | undefined {
+  const passthrough = passthroughArgs(options);
+  for (const flag of added) {
+    const spellings = VITE_FLAG_SPELLINGS[flag];
+    if (!spellings) continue;
+    const arg = passthrough.find((a) => spellings.some((s) => a === s || a.startsWith(`${s}=`)));
+    if (arg !== undefined) return { flag, arg };
+  }
+  return undefined;
+}
+
+/**
+ * Refuse a flag that sibujs adds and the `--` arguments set again (see
+ * {@link passthroughConflict}): print what was wrong and exit with code 1
+ * before anything is spawned.
+ */
+export function exitOnPassthroughConflict(options: ViteForwardOptions, added: readonly string[]): void {
+  const conflict = passthroughConflict(options, added);
+  if (!conflict) return;
+  console.error(
+    `${pc.red("✖")} ${conflict.flag} is given twice: as a sibujs flag and as ${pc.yellow(JSON.stringify(conflict.arg))} after --.`,
+  );
+  console.error(`  Give it once, before -- or after it.`);
+  process.exit(1);
+}
+
+/**
  * Every value given for an option in a raw argv, before any parsing: `--mode x`,
  * `--mode=x`, `-m x` and `-m=x`. Stops at `--`. A flag with nothing after it
  * gives `""`.

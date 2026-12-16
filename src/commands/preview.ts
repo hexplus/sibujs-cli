@@ -3,6 +3,7 @@ import {
   buildForwardArgs,
   buildServerArgs,
   exitOnInvalidForwardArg,
+  exitOnPassthroughConflict,
   passthroughArgs,
   type RunViteOptions,
   runVite,
@@ -21,15 +22,16 @@ export interface PreviewOptions extends ViteForwardOptions {
  * [--host] [--mode] [--config]`.
  */
 export function preview(options: PreviewOptions, runnerOptions: RunViteOptions = {}) {
-  const args = passthroughArgs(options);
-  args.push(
+  const own = [
     ...buildServerArgs(options, (value) => {
       console.error(`${pc.red("✖")} Invalid --port ${pc.yellow(JSON.stringify(value))}.`);
       console.error(`  Expected a whole number between 1 and 65535.`);
       process.exit(1);
     }),
-  );
-  args.push(...buildForwardArgs(options, exitOnInvalidForwardArg));
+    ...buildForwardArgs(options, exitOnInvalidForwardArg),
+  ];
+  exitOnPassthroughConflict(options, own);
+  const args = [...passthroughArgs(options), ...own];
 
   console.log(`${pc.cyan("sibujs")} ${pc.dim("previewing production build...")}\n`);
 

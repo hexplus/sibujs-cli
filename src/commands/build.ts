@@ -2,6 +2,7 @@ import pc from "picocolors";
 import {
   buildForwardArgs,
   exitOnInvalidForwardArg,
+  exitOnPassthroughConflict,
   passthroughArgs,
   passthroughHas,
   type RunViteOptions,
@@ -21,12 +22,14 @@ export interface BuildOptions extends ViteForwardOptions {
  * `dist-server`.
  */
 export function build(options: BuildOptions, runnerOptions: RunViteOptions = {}) {
-  const args = ["build", ...passthroughArgs(options)];
+  const own: string[] = [];
   if (typeof options.ssr === "string") {
-    args.push("--ssr", options.ssr);
-    if (!passthroughHas(options, "--outDir")) args.push("--outDir", "dist-server");
-  } else if (options.ssr) args.push("--ssr");
-  args.push(...buildForwardArgs(options, exitOnInvalidForwardArg));
+    own.push("--ssr", options.ssr);
+    if (!passthroughHas(options, "--outDir")) own.push("--outDir", "dist-server");
+  } else if (options.ssr) own.push("--ssr");
+  own.push(...buildForwardArgs(options, exitOnInvalidForwardArg));
+  exitOnPassthroughConflict(options, own);
+  const args = ["build", ...passthroughArgs(options), ...own];
 
   console.log(`${pc.cyan("sibujs")} ${pc.dim("building for production...")}\n`);
 

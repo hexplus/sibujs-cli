@@ -3,6 +3,7 @@ import {
   buildForwardArgs,
   buildServerArgs,
   exitOnInvalidForwardArg,
+  exitOnPassthroughConflict,
   passthroughArgs,
   type RunViteOptions,
   runVite,
@@ -26,15 +27,16 @@ export function dev(options: DevOptions, runnerOptions: RunViteOptions = {}) {
   // arguments the dev command is named, and every positional after it is a
   // root. Without them Vite gets the same arguments as before.
   const passthrough = passthroughArgs(options);
-  const args = passthrough.length > 0 ? ["dev", ...passthrough] : [];
-  args.push(
+  const own = [
     ...buildServerArgs(options, (value) => {
       console.error(`${pc.red("✖")} Invalid --port ${pc.yellow(JSON.stringify(value))}.`);
       console.error(`  Expected a whole number between 1 and 65535.`);
       process.exit(1);
     }),
-  );
-  args.push(...buildForwardArgs(options, exitOnInvalidForwardArg));
+    ...buildForwardArgs(options, exitOnInvalidForwardArg),
+  ];
+  exitOnPassthroughConflict(options, own);
+  const args = passthrough.length > 0 ? ["dev", ...passthrough, ...own] : own;
 
   console.log(`${pc.cyan("sibujs")} ${pc.dim("starting dev server...")}\n`);
 

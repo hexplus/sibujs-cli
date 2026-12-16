@@ -184,7 +184,9 @@ describe("sibujs prerender with Vite's own config resolution", () => {
 
   /** A project with a `vite.config.mjs` body, the real Vite linked in, and a build in each `outDirs`. */
   function project(configBody: string, outDirs: string[] = ["dist"]) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sibu-cli-prerender-vite-"));
+    // The long form of the path, as Vite resolves the root: on Windows the
+    // temp directory can be an 8.3 short name (`C:\Users\RUNNER~1\...`).
+    const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "sibu-cli-prerender-vite-")));
     const write = (rel: string, text: string) => {
       fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
       fs.writeFileSync(path.join(dir, rel), text);

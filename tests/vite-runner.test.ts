@@ -12,6 +12,7 @@ import {
   readRawOption,
   buildServerArgs,
   parsePort,
+  passthroughConflict,
   resolveViteBin,
   runVite,
   ViteNotFoundError,
@@ -475,6 +476,66 @@ describe("exit-code propagation and signal forwarding", () => {
   });
 });
 
+describe("a flag sibujs passes is not set again after --", () => {
+  it.each([
+    [["--mode", "staging"], ["--mode", "production"], "--mode", "--mode"],
+    [["--mode", "staging"], ["--mode=production"], "--mode", "--mode=production"],
+    [["--mode", "staging"], ["-m", "production"], "--mode", "-m"],
+    [["--mode", "staging"], ["-m=production"], "--mode", "-m=production"],
+    [["--config", "a.ts"], ["-c", "b.ts"], "--config", "-c"],
+    [["--config", "a.ts"], ["--config=b.ts"], "--config", "--config=b.ts"],
+    [["--port", "3000"], ["--port=4000"], "--port", "--port=4000"],
+    [["--host"], ["--host", "0.0.0.0"], "--host", "--host"],
+    [["--ssr", "src/entry-server.ts"], ["--ssr"], "--ssr", "--ssr"],
+  ])("sibujs %j with -- %j is a conflict on %s", (added, passthrough, flag, arg) => {
+    expect(passthroughConflict({ passthrough }, added)).toEqual({ flag, arg });
+  });
+
+  it.each([
+    [[], ["--mode", "production"]],
+    [["--mode", "staging"], ["--strictPort", "apps/admin"]],
+    [["--mode", "staging"], ["--modeX"]],
+    [["--ssr", "src/entry-server.ts", "--outDir", "dist-server"], ["--emptyOutDir"]],
+    [["--config", "a.ts"], ["--configLoader", "runner"]],
+  ])("sibujs %j with -- %j is no conflict", (added, passthrough) => {
+    expect(passthroughConflict({ passthrough }, added)).toBeUndefined();
+  });
+
+  function refused(run: (options: { spawnFn: never; resolveBin: typeof resolveBin; cwd: string }) => void) {
+    const { calls, spawnFn } = makeFakeSpawn();
+    const errors: string[] = [];
+    const error = vi.spyOn(console, "error").mockImplementation((msg?: unknown) => {
+      errors.push(String(msg));
+    });
+    const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`exit ${code}`);
+    }) as never);
+    try {
+      expect(() => run({ spawnFn, resolveBin, cwd: "/proj" })).toThrow("exit 1");
+    } finally {
+      error.mockRestore();
+      exit.mockRestore();
+    }
+    expect(calls).toHaveLength(0);
+    return errors.join("\n");
+  }
+
+  it("build --mode staging -- --mode production exits before Vite starts", () => {
+    const output = refused((o) => build({ mode: "staging", passthrough: ["--mode", "production"] }, o));
+    expect(output).toContain("--mode is given twice");
+    expect(output).toContain('"--mode"');
+  });
+
+  it("dev --config and preview --port refuse the same flag after --", () => {
+    expect(refused((o) => dev({ config: "a.ts", passthrough: ["build", "-c=b.ts"] }, o))).toContain(
+      "--config is given twice",
+    );
+    expect(refused((o) => preview({ port: 5000, passthrough: ["--port", "6000"] }, o))).toContain(
+      "--port is given twice",
+    );
+  });
+});
+
 describe("the CLI boundary: --port, --mode, --config and -- arguments", () => {
   const CLI = path.resolve(__dirname, "..", "dist", "index.js");
   let dir: string;
@@ -532,6 +593,17 @@ describe("the CLI boundary: --port, --mode, --config and -- arguments", () => {
     expect(result.code).not.toBe(0);
     expect(result.output).not.toContain("Unknown option");
     expect(result.output).toContain("Could not find Vite");
+  });
+
+  it.each([
+    [["build", "--mode", "staging", "--", "--mode", "production"], "--mode is given twice"],
+    [["dev", "-m", "staging", "--", "-m=production"], "--mode is given twice"],
+    [["preview", "--config", "a.ts", "--", "-c", "b.ts"], "--config is given twice"],
+  ])("%j exits with code 1 before Vite starts", (argv, message) => {
+    const result = runCli(argv);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain(message);
+    expect(result.output).not.toContain("Could not find Vite");
   });
 
   it.each([

@@ -222,15 +222,17 @@ export function passthroughHas(options: ViteForwardOptions, flag: string): boole
 
 /**
  * How Vite spells each flag sibujs adds itself: the long form and Vite's short
- * alias, if it has one.
+ * alias, if it has one. A `Map`, because the arguments looked up in it include
+ * user values (`--mode constructor`) that a plain object would find on its
+ * prototype.
  */
-const VITE_FLAG_SPELLINGS: Readonly<Record<string, readonly string[]>> = {
-  "--port": ["--port"],
-  "--host": ["--host"],
-  "--ssr": ["--ssr"],
-  "--mode": ["--mode", "-m"],
-  "--config": ["--config", "-c"],
-};
+const VITE_FLAG_SPELLINGS: ReadonlyMap<string, readonly string[]> = new Map([
+  ["--port", ["--port"]],
+  ["--host", ["--host"]],
+  ["--ssr", ["--ssr"]],
+  ["--mode", ["--mode", "-m"]],
+  ["--config", ["--config", "-c"]],
+]);
 
 /** A flag sibujs adds that the `--` arguments set again. */
 export interface PassthroughConflict {
@@ -254,7 +256,7 @@ export function passthroughConflict(
 ): PassthroughConflict | undefined {
   const passthrough = passthroughArgs(options);
   for (const flag of added) {
-    const spellings = VITE_FLAG_SPELLINGS[flag];
+    const spellings = VITE_FLAG_SPELLINGS.get(flag);
     if (!spellings) continue;
     const arg = passthrough.find((a) => spellings.some((s) => a === s || a.startsWith(`${s}=`)));
     if (arg !== undefined) return { flag, arg };
@@ -263,11 +265,20 @@ export function passthroughConflict(
 }
 
 /**
- * Refuse a flag that sibujs adds and the `--` arguments set again (see
- * {@link passthroughConflict}): print what was wrong and exit with code 1
- * before anything is spawned.
+ * Refuse `--` arguments Vite would not read as given, printing what was wrong
+ * and exiting with code 1 before anything is spawned:
+ *
+ * - a `--` among them: Vite stops reading options there, so every flag after
+ *   it, the ones sibujs adds included, would be dropped without a word
+ *   (`sibujs build --mode staging -- --` would build in the default mode);
+ * - a flag that sibujs adds and they set again (see {@link passthroughConflict}).
  */
 export function exitOnPassthroughConflict(options: ViteForwardOptions, added: readonly string[]): void {
+  if (passthroughArgs(options).includes("--")) {
+    console.error(`${pc.red("✖")} A second -- is not passed to Vite.`);
+    console.error(`  Vite ignores every flag after it, including the ones sibujs adds.`);
+    process.exit(1);
+  }
   const conflict = passthroughConflict(options, added);
   if (!conflict) return;
   console.error(

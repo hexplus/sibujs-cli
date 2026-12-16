@@ -526,6 +526,27 @@ describe("a flag sibujs passes is not set again after --", () => {
     expect(output).toContain('"--mode"');
   });
 
+  it.each(["constructor", "toString", "__proto__", "hasOwnProperty"])(
+    "a --mode or --config value named %s is no flag and no conflict",
+    (value) => {
+      expect(passthroughConflict({ passthrough: ["--emptyOutDir"] }, ["--mode", value])).toBeUndefined();
+      expect(passthroughConflict({ passthrough: [value] }, ["--config", value])).toBeUndefined();
+      const { calls, spawnFn } = makeFakeSpawn();
+      build({ mode: value, config: value, passthrough: ["--emptyOutDir"] }, { spawnFn, resolveBin, cwd: "/proj", onClose: () => {} });
+      expect(calls[0].args).toEqual([FAKE_VITE, "build", "--emptyOutDir", "--mode", value, "--config", value]);
+    },
+  );
+
+  it.each([
+    ["build", (o: never) => build({ mode: "staging", passthrough: ["--"] }, o)],
+    ["build --ssr", (o: never) => build({ ssr: "src/entry-server.ts", passthrough: ["--sourcemap", "--", "x"] }, o)],
+    ["dev", (o: never) => dev({ port: 4000, passthrough: ["apps/admin", "--"] }, o)],
+    ["preview", (o: never) => preview({ passthrough: ["--"] }, o)],
+  ])("%s refuses a second -- after --, which would drop the flags after it", (_name, run) => {
+    const output = refused((o) => run(o as never));
+    expect(output).toContain("A second -- is not passed to Vite");
+  });
+
   it("dev --config and preview --port refuse the same flag after --", () => {
     expect(refused((o) => dev({ config: "a.ts", passthrough: ["build", "-c=b.ts"] }, o))).toContain(
       "--config is given twice",
@@ -584,6 +605,9 @@ describe("the CLI boundary: --port, --mode, --config and -- arguments", () => {
   });
 
   it.each([
+    ["build", "--mode", "constructor", "--", "--emptyOutDir"],
+    ["dev", "--config", "toString", "--", "--strictPort"],
+    ["preview", "--mode", "__proto__", "--", "--strictPort"],
     ["dev", "--mode", "staging", "--config", "vite.admin.config.ts"],
     ["dev", "-m", "staging", "-c", "vite.admin.config.ts", "--", "--strictPort"],
     ["build", "--mode", "staging", "--config", "vite.admin.config.ts", "--", "--sourcemap"],
@@ -599,6 +623,8 @@ describe("the CLI boundary: --port, --mode, --config and -- arguments", () => {
     [["build", "--mode", "staging", "--", "--mode", "production"], "--mode is given twice"],
     [["dev", "-m", "staging", "--", "-m=production"], "--mode is given twice"],
     [["preview", "--config", "a.ts", "--", "-c", "b.ts"], "--config is given twice"],
+    [["build", "--mode", "staging", "--", "--"], "A second -- is not passed to Vite"],
+    [["dev", "--", "--strictPort", "--", "--port", "4000"], "A second -- is not passed to Vite"],
   ])("%j exits with code 1 before Vite starts", (argv, message) => {
     const result = runCli(argv);
     expect(result.code).toBe(1);

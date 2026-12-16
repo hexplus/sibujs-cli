@@ -49,7 +49,8 @@ that is empty or starts with `-`, or either flag given twice, exits with code 1
 before Vite starts. So does a flag sibujs passes to Vite (`--mode`, `--config`,
 `--port`, `--host`, `--ssr`) that the `--` arguments set again, in any spelling
 (`sibujs build --mode staging -- -m=production`), since Vite would silently
-keep one of the two values. `sibujs prerender` gains `-m, --mode <mode>`, the mode the
+keep one of the two values, and a second `--` among the `--` arguments, after
+which Vite would drop the flags sibujs adds. `sibujs prerender` gains `-m, --mode <mode>`, the mode the
 Vite config is resolved in: as with `vite build --mode`, it wins over a `mode`
 set in the Vite config, which wins over the `production` default. It also
 gains `-c` as a short form of its existing `--config`, and exits with code 1

@@ -532,6 +532,8 @@ after `--` replaces `dist-server/`. `--mode` and `--config` are passed as typed
 flag sibujs passes to Vite (`--mode`, `--config`, `--port`, `--host`, `--ssr`)
 that the `--` arguments set again, in any spelling (`sibujs build --mode
 staging -- -m=production`): Vite would silently keep one of the two values.
+A second `--` among the `--` arguments exits with code 1 as well: Vite stops
+reading flags there, so the ones sibujs adds after it would be dropped.
 
 ### `sibujs preview`
 

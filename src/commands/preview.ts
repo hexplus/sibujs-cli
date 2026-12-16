@@ -1,18 +1,35 @@
 import pc from "picocolors";
-import { buildServerArgs, type RunViteOptions, runVite } from "../lib/vite-runner.js";
+import {
+  buildForwardArgs,
+  buildServerArgs,
+  exitOnInvalidForwardArg,
+  passthroughArgs,
+  type RunViteOptions,
+  runVite,
+  type ViteForwardOptions,
+} from "../lib/vite-runner.js";
 
-export interface PreviewOptions {
+/** Options of `sibujs preview`. `mode`, `config` and `passthrough` are forwarded to Vite. */
+export interface PreviewOptions extends ViteForwardOptions {
   port?: number | string;
   /** String when `--host <addr>` is used, true when bare `--host` is used */
   host?: string | boolean;
 }
 
+/**
+ * Serve the production build: `vite preview [...passthrough] [--port]
+ * [--host] [--mode] [--config]`.
+ */
 export function preview(options: PreviewOptions, runnerOptions: RunViteOptions = {}) {
-  const args = buildServerArgs(options, (value) => {
-    console.error(`${pc.red("✖")} Invalid --port ${pc.yellow(JSON.stringify(value))}.`);
-    console.error(`  Expected a whole number between 1 and 65535.`);
-    process.exit(1);
-  });
+  const args = passthroughArgs(options);
+  args.push(
+    ...buildServerArgs(options, (value) => {
+      console.error(`${pc.red("✖")} Invalid --port ${pc.yellow(JSON.stringify(value))}.`);
+      console.error(`  Expected a whole number between 1 and 65535.`);
+      process.exit(1);
+    }),
+  );
+  args.push(...buildForwardArgs(options, exitOnInvalidForwardArg));
 
   console.log(`${pc.cyan("sibujs")} ${pc.dim("previewing production build...")}\n`);
 

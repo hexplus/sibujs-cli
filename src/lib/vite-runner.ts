@@ -187,6 +187,109 @@ export function runVite(args: string[], options: RunViteOptions = {}): ChildProc
 }
 
 /**
+ * Options that `dev`, `build` and `preview` forward to Vite unchanged, so a
+ * package with several Vite apps (or several modes) can drive each one.
+ */
+export interface ViteForwardOptions {
+  /**
+   * Vite `--mode` (loads `.env.<mode>` and sets `import.meta.env.MODE`). A
+   * number is accepted because the argument parser reads `--mode 2` as one.
+   */
+  mode?: string | number;
+  /** Vite `--config`: the config file to use instead of Vite's own lookup. */
+  config?: string | number;
+  /**
+   * Extra arguments for Vite, placed right after the Vite command and before
+   * the flags sibujs adds, so a positional among them (a root) is never read
+   * as the value of a bare `--host` or `--ssr`. On the command line these are
+   * the arguments after `--` (`sibujs dev -- --strictPort`).
+   */
+  passthrough?: readonly string[];
+}
+
+/** The `--` pass-through arguments, each one argv element. See {@link ViteForwardOptions.passthrough}. */
+export function passthroughArgs(options: ViteForwardOptions): string[] {
+  return options.passthrough ? options.passthrough.map(String) : [];
+}
+
+/**
+ * Whether the pass-through arguments set `flag` themselves (`--outDir x` or
+ * `--outDir=x`), so sibujs does not add its own copy.
+ */
+export function passthroughHas(options: ViteForwardOptions, flag: string): boolean {
+  return passthroughArgs(options).some((arg) => arg === flag || arg.startsWith(`${flag}=`));
+}
+
+/**
+ * Every value given for an option in a raw argv, before any parsing: `--mode x`,
+ * `--mode=x`, `-m x` and `-m=x`. Stops at `--`. A flag with nothing after it
+ * gives `""`.
+ *
+ * The argument parser turns a numeric-looking value into a number (`010`
+ * becomes `10`, `1e3` becomes `1000`) and an empty `--mode=` into something
+ * else, so the commands read `--mode` and `--config` from here.
+ */
+export function readRawOption(argv: readonly string[], long: string, short?: string): string[] {
+  const values: string[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--") break;
+    if (arg === long || (short !== undefined && arg === short)) {
+      const next = argv[i + 1];
+      values.push(next === undefined || next === "--" ? "" : next);
+      i++;
+    } else if (arg.startsWith(`${long}=`)) {
+      values.push(arg.slice(long.length + 1));
+    } else if (short !== undefined && arg.startsWith(`${short}=`)) {
+      values.push(arg.slice(short.length + 1));
+    }
+  }
+  return values;
+}
+
+/**
+ * Build the `--mode` / `--config` argv, shared by `dev`, `build` and
+ * `preview`. The `--` pass-through arguments are not included: see
+ * {@link passthroughArgs}.
+ *
+ * Every value stays one argv element. A `--mode` or `--config` value that is
+ * empty or starts with `-` is refused through `onInvalid`: Vite would read it
+ * as another flag rather than as the value. (cac turns a numeric value such as
+ * `--mode 2` into a number; it is forwarded as its string form.)
+ *
+ * @param onInvalid Called with the flag name and the rejected value; must not return.
+ * @returns The arguments to add after the command's own ones.
+ */
+export function buildForwardArgs(
+  options: ViteForwardOptions,
+  onInvalid: (flag: "--mode" | "--config", value: string) => never,
+): string[] {
+  const args: string[] = [];
+
+  for (const flag of ["--mode", "--config"] as const) {
+    const raw = flag === "--mode" ? options.mode : options.config;
+    if (raw === undefined || raw === null) continue;
+    const value = String(raw);
+    if (value.length === 0 || value.startsWith("-")) onInvalid(flag, value);
+    args.push(flag, value);
+  }
+
+  return args;
+}
+
+/**
+ * The `onInvalid` handler the commands give {@link buildForwardArgs}: print
+ * what was wrong and exit with code 1 before anything is spawned.
+ */
+export function exitOnInvalidForwardArg(flag: "--mode" | "--config", value: string): never {
+  console.error(`${pc.red("✖")} Invalid ${flag} ${pc.yellow(JSON.stringify(value))}.`);
+  console.error(
+    `  Expected a non-empty ${flag === "--mode" ? "mode name" : "config file path"} that does not start with "-".`,
+  );
+  process.exit(1);
+}
+
+/**
  * Build the `--host` / `--port` argv shared by `dev` and `preview`.
  *
  * `host` is passed through verbatim as a single argv element: Vite decides what

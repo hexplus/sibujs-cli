@@ -75,4 +75,71 @@ describe("sibujs prerender", () => {
     }
     expect(errors.join("\n")).toMatch(/vite is not installed/);
   });
+
+  /**
+   * A project whose `vite` and `sibujs/build` are stand-ins that record what
+   * the command passes them, so the forwarding is checked without installing.
+   */
+  function fakeProject() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sibu-cli-prerender-mode-"));
+    const write = (rel: string, text: string) => {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), text);
+    };
+    write("package.json", "{}");
+    write("dist/index.html", "<!doctype html>");
+    write("node_modules/vite/package.json", JSON.stringify({ name: "vite", exports: { ".": { import: "./index.mjs" } } }));
+    write(
+      "node_modules/vite/index.mjs",
+      `export async function resolveConfig(inline, command, mode, nodeEnv) {
+        globalThis.__sibuPrerenderCalls.push({ inline, command, mode, nodeEnv });
+        return { root: inline.root, configFile: inline.configFile, mode, build: { outDir: "dist" },
+          plugins: [{ name: "sibu-vite-plugin", api: { prerender: { server: "src/entry-server.ts" } } }] };
+      }`,
+    );
+    write(
+      "node_modules/sibujs/package.json",
+      JSON.stringify({ name: "sibujs", exports: { "./build": { import: "./build.mjs" } } }),
+    );
+    write(
+      "node_modules/sibujs/build.mjs",
+      `export async function prerender(options, ctx) {
+        globalThis.__sibuPrerenderCalls.push({ ctx });
+        return [];
+      }`,
+    );
+    return dir;
+  }
+
+  async function runPrerender(options: { mode?: string | number; config?: string }) {
+    const dir = fakeProject();
+    const calls: Array<Record<string, any>> = [];
+    (globalThis as any).__sibuPrerenderCalls = calls;
+    const log = console.log;
+    console.log = () => {};
+    try {
+      const code = await prerenderCommand({ cwd: dir, ...options });
+      return { code, calls, dir };
+    } finally {
+      console.log = log;
+      delete (globalThis as any).__sibuPrerenderCalls;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("resolves the config in production mode by default", async () => {
+    const { code, calls } = await runPrerender({});
+    expect(code).toBe(0);
+    expect(calls[0]).toMatchObject({ command: "build", mode: "production", nodeEnv: "production" });
+    expect(calls[0].inline.configFile).toBeUndefined();
+    expect(calls[1].ctx.mode).toBe("production");
+  });
+
+  it("forwards --mode and --config to Vite's config resolution and the pre-renderer", async () => {
+    const { code, calls, dir } = await runPrerender({ mode: "staging", config: "vite.admin.config.ts" });
+    expect(code).toBe(0);
+    expect(calls[0]).toMatchObject({ command: "build", mode: "staging", nodeEnv: "production" });
+    expect(calls[0].inline.configFile).toBe(path.resolve(dir, "vite.admin.config.ts"));
+    expect(calls[1].ctx.mode).toBe("staging");
+  });
 });

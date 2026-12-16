@@ -19,6 +19,13 @@ export interface PrerenderCommandOptions {
   routes?: string;
   /** Vite config file (default: Vite's lookup). */
   config?: string;
+  /**
+   * Vite mode the config is resolved in, as for `vite build --mode` (default:
+   * `production`). Use the mode the build ran in, so `.env.<mode>` and a
+   * mode-dependent config match it. A number is accepted because the argument
+   * parser reads `--mode 2` as one.
+   */
+  mode?: string | number;
   /** Project directory (default: the current directory). */
   cwd?: string;
 }
@@ -91,7 +98,7 @@ export async function prerenderCommand(options: PrerenderCommandOptions = {}): P
   const config = await resolveConfig(
     { root: cwd, configFile: options.config ? path.resolve(cwd, options.config) : undefined, logLevel: "warn" },
     "build",
-    "production",
+    options.mode === undefined || options.mode === "" ? "production" : String(options.mode),
     "production",
   );
 

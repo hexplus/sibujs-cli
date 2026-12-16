@@ -1,5 +1,6 @@
 import cac from "cac";
 import pc from "picocolors";
+import { exitOnInvalidForwardArg, readRawOption } from "./lib/vite-runner.js";
 
 const cli = cac("sibujs");
 
@@ -37,39 +38,97 @@ cli
     generate(type, name);
   });
 
+/**
+ * The options cac hands the Vite-backed commands. cac reads a numeric value
+ * (`--mode 2`) as a number, and collects every argument after `--` in `"--"`.
+ */
+interface ViteCommandFlags {
+  mode?: string | number;
+  config?: string | number;
+  "--"?: string[];
+}
+
+/**
+ * The value of `--mode` or `--config` as typed: cac's own reading turns
+ * numeric-looking values into numbers and loses an empty `--mode=`. Given more
+ * than once is an error (cac would join the values).
+ */
+function rawFlag(parsed: string | number | undefined, long: "--mode" | "--config", short: string): string | undefined {
+  const raw = readRawOption(process.argv.slice(2), long, short);
+  if (raw.length > 1) {
+    console.error(`${pc.red("✖")} ${long} given more than once.`);
+    process.exit(1);
+  }
+  if (raw.length === 1) return raw[0];
+  return parsed === undefined ? undefined : String(parsed);
+}
+
+/** `--mode` / `--config` and the `--` arguments, in the commands' option shape. */
+function forwardFlags(options: ViteCommandFlags) {
+  return {
+    mode: rawFlag(options.mode, "--mode", "-m"),
+    config: rawFlag(options.config, "--config", "-c"),
+    passthrough: options["--"] ?? [],
+  };
+}
+
 cli
-  .command("dev", "Start Vite dev server")
+  .command("dev", "Start Vite dev server (arguments after -- go to Vite)")
   .option("--port <port>", "Port number")
   .option("--host [host]", "Host address")
-  .action(async (options: { port?: number | string; host?: string | boolean }) => {
+  .option("-m, --mode <mode>", "Vite mode (default: development)")
+  .option("-c, --config <file>", "Vite config file (default: Vite's lookup)")
+  .example("sibujs dev --config vite.admin.config.ts --mode staging")
+  .example("sibujs dev -- --strictPort --open")
+  .action(async (options: ViteCommandFlags & { port?: number | string; host?: string | boolean }) => {
     const { dev } = await import("./commands/dev.js");
-    dev(options);
+    dev({ port: options.port, host: options.host, ...forwardFlags(options) });
   });
 
 cli
-  .command("build", "Build for production")
+  .command("build", "Build for production (arguments after -- go to Vite)")
   .option("--ssr [entry]", "Build for server-side rendering (with an entry: that server entry, into dist-server/)")
-  .action(async (options: { ssr?: boolean | string }) => {
+  .option("-m, --mode <mode>", "Vite mode (default: production)")
+  .option("-c, --config <file>", "Vite config file (default: Vite's lookup)")
+  .example("sibujs build --config vite.admin.config.ts --mode staging")
+  .example("sibujs build -- --emptyOutDir")
+  .action(async (options: ViteCommandFlags & { ssr?: boolean | string }) => {
     const { build } = await import("./commands/build.js");
-    build(options);
+    build({ ssr: options.ssr, ...forwardFlags(options) });
   });
 
 cli
   .command("prerender", "Pre-render the built app again (all routes, or --routes for the pages whose data changed)")
   .option("--routes <list>", "Comma-separated routes, e.g. /,/products/mug")
-  .option("--config <file>", "Vite config file")
-  .action(async (options: { routes?: string; config?: string }) => {
+  .option("-c, --config <file>", "Vite config file")
+  .option("-m, --mode <mode>", "Vite mode to resolve the config in (default: production)")
+  .action(async (options: ViteCommandFlags & { routes?: string }) => {
+    if (options["--"]?.length) {
+      console.error(`${pc.red("✖")} prerender takes no arguments after --.`);
+      process.exit(1);
+    }
     const { prerenderCommand } = await import("./commands/prerender.js");
-    process.exit(await prerenderCommand(options));
+    const { mode, config } = forwardFlags(options);
+    for (const [flag, value] of [
+      ["--mode", mode],
+      ["--config", config],
+    ] as const) {
+      if (value !== undefined && (value.length === 0 || value.startsWith("-"))) exitOnInvalidForwardArg(flag, value);
+    }
+    process.exit(await prerenderCommand({ routes: options.routes, config, mode }));
   });
 
 cli
-  .command("preview", "Preview production build locally")
+  .command("preview", "Preview production build locally (arguments after -- go to Vite)")
   .option("--port <port>", "Port number")
   .option("--host [host]", "Host address")
-  .action(async (options: { port?: number | string; host?: string | boolean }) => {
+  .option("-m, --mode <mode>", "Vite mode (default: production)")
+  .option("-c, --config <file>", "Vite config file (default: Vite's lookup)")
+  .example("sibujs preview --config vite.admin.config.ts")
+  .example("sibujs preview -- --strictPort")
+  .action(async (options: ViteCommandFlags & { port?: number | string; host?: string | boolean }) => {
     const { preview } = await import("./commands/preview.js");
-    preview(options);
+    preview({ port: options.port, host: options.host, ...forwardFlags(options) });
   });
 
 cli

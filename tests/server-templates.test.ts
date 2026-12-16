@@ -175,8 +175,12 @@ describe("sibujs prerender", () => {
 describe("sibujs prerender with Vite's own config resolution", () => {
   const viteDir = path.resolve(__dirname, "..", "node_modules", "vite");
 
-  /** The installed Vite's `resolveConfig`, called here the way `vite build [--mode]` calls it. */
-  async function viteBuildConfig(root: string, mode: string | undefined) {
+  /**
+   * The installed Vite's `resolveConfig`, called here the way `vite build
+   * [root] [--mode]` calls it: without a root, the config's own `root` (or the
+   * current directory) decides.
+   */
+  async function viteBuildConfig(root: string | undefined, mode: string | undefined) {
     const manifest = JSON.parse(fs.readFileSync(path.join(viteDir, "package.json"), "utf8"));
     const vite = await import(pathToFileURL(path.join(viteDir, manifest.exports["."])).href);
     return vite.resolveConfig({ root, mode, logLevel: "silent" }, "build", "production", "production");
@@ -213,15 +217,22 @@ describe("sibujs prerender with Vite's own config resolution", () => {
     return dir;
   }
 
-  /** Run `sibujs prerender` in `dir` and give the context the pre-renderer got. */
-  async function prerenderIn(dir: string, mode?: string) {
+  /**
+   * Run `sibujs prerender` in `dir` and give the context the pre-renderer got.
+   * `fromCli` runs it as the command line does: from `dir` as the current
+   * directory, with no `cwd` option.
+   */
+  async function prerenderIn(dir: string, mode?: string, fromCli = false) {
     const contexts: Array<Record<string, any>> = [];
     (globalThis as any).__sibuPrerenderContexts = contexts;
     const log = console.log;
+    const original = process.cwd();
     console.log = () => {};
     try {
-      expect(await prerenderCommand({ cwd: dir, mode })).toBe(0);
+      if (fromCli) process.chdir(dir);
+      expect(await prerenderCommand(fromCli ? { mode } : { cwd: dir, mode })).toBe(0);
     } finally {
+      process.chdir(original);
       console.log = log;
       delete (globalThis as any).__sibuPrerenderContexts;
     }
@@ -255,6 +266,37 @@ describe("sibujs prerender with Vite's own config resolution", () => {
     },
     30_000,
   );
+
+  it("from the command line, uses the config's mode-dependent root and its output directory, as vite build does", async () => {
+    const body = `({ mode }) => ({ plugins: [sibu], root: mode === "staging" ? "apps/staging" : "apps/site" })`;
+    await withProject(body, ["apps/site/dist", "apps/staging/dist"], async (dir) => {
+      for (const [mode, root] of [
+        ["staging", "apps/staging"],
+        [undefined, "apps/site"],
+      ] as const) {
+        const ctx = await prerenderIn(dir, mode, true);
+        const original = process.cwd();
+        process.chdir(dir);
+        try {
+          const viteBuild = await viteBuildConfig(undefined, mode);
+          expect(path.resolve(ctx.root)).toBe(path.resolve(viteBuild.root));
+          expect(ctx.outDir).toBe(path.resolve(viteBuild.root, viteBuild.build.outDir));
+        } finally {
+          process.chdir(original);
+        }
+        expect(path.resolve(ctx.root)).toBe(path.join(dir, root));
+        expect(ctx.outDir).toBe(path.join(dir, root, "dist"));
+      }
+    });
+  }, 30_000);
+
+  it("with an explicit cwd, uses it as the root over the config's", async () => {
+    const body = `{ plugins: [sibu], root: "apps/site" }`;
+    await withProject(body, ["dist"], async (dir) => {
+      const ctx = await prerenderIn(dir);
+      expect(ctx.outDir).toBe(path.join(dir, "dist"));
+    });
+  }, 30_000);
 
   it("renders into the output directory of the mode it resolves", async () => {
     const body = `({ mode }) => ({ plugins: [sibu], build: { outDir: mode === "staging" ? "dist-staging" : "dist" } })`;

@@ -27,7 +27,11 @@ export interface PrerenderCommandOptions {
    * `--mode 2` as one.
    */
   mode?: string | number;
-  /** Project directory (default: the current directory). */
+  /**
+   * Project directory (default: the current directory). Given, it is also the
+   * Vite root, over a `root` set in the Vite config; left out, the root is
+   * resolved as `vite build` resolves it, the config's `root` included.
+   */
   cwd?: string;
 }
 
@@ -102,7 +106,9 @@ export async function prerenderCommand(options: PrerenderCommandOptions = {}): P
   const mode = options.mode === undefined || options.mode === "" ? undefined : String(options.mode);
   const config = await resolveConfig(
     {
-      root: cwd,
+      // Left out from the command line, as `vite build` leaves it out, so a
+      // (mode-dependent) `root` in the Vite config is honoured.
+      root: options.cwd === undefined ? undefined : cwd,
       configFile: options.config ? path.resolve(cwd, options.config) : undefined,
       logLevel: "warn",
       ...(mode !== undefined ? { mode } : {}),

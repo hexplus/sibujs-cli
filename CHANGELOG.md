@@ -39,15 +39,19 @@ and `-c, --config <file>` and forward them to Vite, so a package with several
 Vite apps can run each one (`sibujs build --config vite.admin.config.ts`).
 Everything after `--` is passed to Vite verbatim (`sibujs dev -- --strictPort`),
 before the flags sibujs adds, so a positional among them (a root such as
-`apps/admin`) is never read as the value of a bare `--host` or `--ssr`; with
-`--ssr <entry>`, an `--outDir` after `--` replaces `dist-server/`. Each value
-stays one argument and no shell is involved. `--mode` and `--config` are passed
-as typed (`--mode 010` stays `010`); a value that is empty or starts with `-`,
-or either flag given twice, exits with code 1 before Vite starts. `sibujs
-prerender` gains `-m, --mode <mode>` (the mode the Vite config is resolved in,
-`production` by default) and `-c` as a short form of its existing `--config`;
-it exits with code 1 when given `--` arguments, which it cannot use. Commands run without these flags pass Vite exactly the
-same arguments as before.
+`apps/admin`) is never read as the value of a bare `--host` or `--ssr`. With
+`--` arguments, `sibujs dev` names Vite's `dev` command (`sibujs dev -- build`
+runs `vite dev build`), so a root named `build` or `preview` is never run as
+that Vite command. With `--ssr <entry>`, an `--outDir` after `--` replaces
+`dist-server/`. Each value stays one argument and no shell is involved.
+`--mode` and `--config` are passed as typed (`--mode 010` stays `010`); a value
+that is empty or starts with `-`, or either flag given twice, exits with code 1
+before Vite starts. `sibujs prerender` gains `-m, --mode <mode>`, the mode the
+Vite config is resolved in: as with `vite build --mode`, it wins over a `mode`
+set in the Vite config, which wins over the `production` default. It also
+gains `-c` as a short form of its existing `--config`, and exits with code 1
+when given `--` arguments, which it cannot use. Commands run without these
+flags pass Vite exactly the same arguments as before.
 
 ---
 

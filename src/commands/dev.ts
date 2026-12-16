@@ -17,11 +17,16 @@ export interface DevOptions extends ViteForwardOptions {
 }
 
 /**
- * Start the project's Vite dev server: `vite [...passthrough] [--port]
+ * Start the project's Vite dev server: `vite [dev ...passthrough] [--port]
  * [--host] [--mode] [--config]`.
  */
 export function dev(options: DevOptions, runnerOptions: RunViteOptions = {}) {
-  const args = passthroughArgs(options);
+  // Vite reads a first positional that names one of its commands as that
+  // command, so `sibujs dev -- build` would run `vite build`. With `--`
+  // arguments the dev command is named, and every positional after it is a
+  // root. Without them Vite gets the same arguments as before.
+  const passthrough = passthroughArgs(options);
+  const args = passthrough.length > 0 ? ["dev", ...passthrough] : [];
   args.push(
     ...buildServerArgs(options, (value) => {
       console.error(`${pc.red("✖")} Invalid --port ${pc.yellow(JSON.stringify(value))}.`);

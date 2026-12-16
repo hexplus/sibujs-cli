@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { prerenderCommand } from "../src/commands/prerender";
 
@@ -79,6 +80,9 @@ describe("sibujs prerender", () => {
   /**
    * A project whose `vite` and `sibujs/build` are stand-ins that record what
    * the command passes them, so the forwarding is checked without installing.
+   * The stand-in `resolveConfig` picks the mode as Vite does: the inline
+   * config's `mode`, then the config file's (`configuredMode` here), then the
+   * default mode given as its third argument.
    */
   function fakeProject() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sibu-cli-prerender-mode-"));
@@ -91,8 +95,9 @@ describe("sibujs prerender", () => {
     write("node_modules/vite/package.json", JSON.stringify({ name: "vite", exports: { ".": { import: "./index.mjs" } } }));
     write(
       "node_modules/vite/index.mjs",
-      `export async function resolveConfig(inline, command, mode, nodeEnv) {
-        globalThis.__sibuPrerenderCalls.push({ inline, command, mode, nodeEnv });
+      `export async function resolveConfig(inline, command, defaultMode, nodeEnv) {
+        const mode = inline.mode || globalThis.__sibuConfiguredMode || defaultMode;
+        globalThis.__sibuPrerenderCalls.push({ inline, command, defaultMode, mode, nodeEnv });
         return { root: inline.root, configFile: inline.configFile, mode, build: { outDir: "dist" },
           plugins: [{ name: "sibu-vite-plugin", api: { prerender: { server: "src/entry-server.ts" } } }] };
       }`,
@@ -111,10 +116,11 @@ describe("sibujs prerender", () => {
     return dir;
   }
 
-  async function runPrerender(options: { mode?: string | number; config?: string }) {
+  async function runPrerender(options: { mode?: string | number; config?: string }, configuredMode?: string) {
     const dir = fakeProject();
     const calls: Array<Record<string, any>> = [];
     (globalThis as any).__sibuPrerenderCalls = calls;
+    (globalThis as any).__sibuConfiguredMode = configuredMode;
     const log = console.log;
     console.log = () => {};
     try {
@@ -123,6 +129,7 @@ describe("sibujs prerender", () => {
     } finally {
       console.log = log;
       delete (globalThis as any).__sibuPrerenderCalls;
+      delete (globalThis as any).__sibuConfiguredMode;
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }
@@ -130,16 +137,135 @@ describe("sibujs prerender", () => {
   it("resolves the config in production mode by default", async () => {
     const { code, calls } = await runPrerender({});
     expect(code).toBe(0);
-    expect(calls[0]).toMatchObject({ command: "build", mode: "production", nodeEnv: "production" });
+    expect(calls[0]).toMatchObject({ command: "build", defaultMode: "production", mode: "production", nodeEnv: "production" });
     expect(calls[0].inline.configFile).toBeUndefined();
+    expect(calls[0].inline).not.toHaveProperty("mode");
     expect(calls[1].ctx.mode).toBe("production");
   });
 
   it("forwards --mode and --config to Vite's config resolution and the pre-renderer", async () => {
     const { code, calls, dir } = await runPrerender({ mode: "staging", config: "vite.admin.config.ts" });
     expect(code).toBe(0);
-    expect(calls[0]).toMatchObject({ command: "build", mode: "staging", nodeEnv: "production" });
+    expect(calls[0]).toMatchObject({ command: "build", defaultMode: "production", mode: "staging", nodeEnv: "production" });
+    expect(calls[0].inline.mode).toBe("staging");
     expect(calls[0].inline.configFile).toBe(path.resolve(dir, "vite.admin.config.ts"));
     expect(calls[1].ctx.mode).toBe("staging");
   });
+
+  it.each([
+    ["staging", "production", "staging"],
+    ["production", "staging", "production"],
+    [undefined, "staging", "staging"],
+    [undefined, undefined, "production"],
+    ["", "staging", "staging"],
+    [2, "production", "2"],
+  ])("--mode %j with the config's mode %j resolves to %j", async (mode, configuredMode, expected) => {
+    const { code, calls } = await runPrerender({ mode }, configuredMode);
+    expect(code).toBe(0);
+    expect(calls[0]).toMatchObject({ defaultMode: "production", mode: expected });
+    expect(calls[1].ctx.mode).toBe(expected);
+  });
+});
+
+/**
+ * `sibujs prerender` against the real Vite this package is tested with, so the
+ * mode precedence is Vite's own and not a stand-in's. `sibujs/build` is still a
+ * stand-in that records the context it is given.
+ */
+describe("sibujs prerender with Vite's own config resolution", () => {
+  const viteDir = path.resolve(__dirname, "..", "node_modules", "vite");
+
+  /** The installed Vite's `resolveConfig`, called here the way `vite build [--mode]` calls it. */
+  async function viteBuildConfig(root: string, mode: string | undefined) {
+    const manifest = JSON.parse(fs.readFileSync(path.join(viteDir, "package.json"), "utf8"));
+    const vite = await import(pathToFileURL(path.join(viteDir, manifest.exports["."])).href);
+    return vite.resolveConfig({ root, mode, logLevel: "silent" }, "build", "production", "production");
+  }
+
+  /** A project with a `vite.config.mjs` body, the real Vite linked in, and a build in each `outDirs`. */
+  function project(configBody: string, outDirs: string[] = ["dist"]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "sibu-cli-prerender-vite-"));
+    const write = (rel: string, text: string) => {
+      fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+      fs.writeFileSync(path.join(dir, rel), text);
+    };
+    write("package.json", JSON.stringify({ name: "prerender-mode-fixture", type: "module" }));
+    for (const outDir of outDirs) write(`${outDir}/index.html`, "<!doctype html>");
+    write(
+      "vite.config.mjs",
+      `const sibu = { name: "sibu-vite-plugin", api: { prerender: { server: "src/entry-server.ts" } } };
+      export default ${configBody};`,
+    );
+    write(
+      "node_modules/sibujs/package.json",
+      JSON.stringify({ name: "sibujs", exports: { "./build": { import: "./build.mjs" } } }),
+    );
+    write(
+      "node_modules/sibujs/build.mjs",
+      `export async function prerender(options, ctx) {
+        globalThis.__sibuPrerenderContexts.push(ctx);
+        return [];
+      }`,
+    );
+    fs.symlinkSync(viteDir, path.join(dir, "node_modules", "vite"), "junction");
+    return dir;
+  }
+
+  /** Run `sibujs prerender` in `dir` and give the context the pre-renderer got. */
+  async function prerenderIn(dir: string, mode?: string) {
+    const contexts: Array<Record<string, any>> = [];
+    (globalThis as any).__sibuPrerenderContexts = contexts;
+    const log = console.log;
+    console.log = () => {};
+    try {
+      expect(await prerenderCommand({ cwd: dir, mode })).toBe(0);
+    } finally {
+      console.log = log;
+      delete (globalThis as any).__sibuPrerenderContexts;
+    }
+    expect(contexts).toHaveLength(1);
+    return contexts[0];
+  }
+
+  async function withProject<T>(configBody: string, outDirs: string[], run: (dir: string) => Promise<T>) {
+    const dir = project(configBody, outDirs);
+    try {
+      return await run(dir);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it.each([
+    ["staging", "production", "staging"],
+    ["production", "staging", "production"],
+    [undefined, "staging", "staging"],
+    [undefined, undefined, "production"],
+  ])(
+    "--mode %j with mode %j in vite.config resolves to %j, as vite build does",
+    async (mode, configuredMode, expected) => {
+      const body = configuredMode ? `{ mode: ${JSON.stringify(configuredMode)}, plugins: [sibu] }` : "{ plugins: [sibu] }";
+      await withProject(body, ["dist"], async (dir) => {
+        const ctx = await prerenderIn(dir, mode);
+        expect(ctx.mode).toBe(expected);
+        expect((await viteBuildConfig(dir, mode)).mode).toBe(expected);
+      });
+    },
+    30_000,
+  );
+
+  it("renders into the output directory of the mode it resolves", async () => {
+    const body = `({ mode }) => ({ plugins: [sibu], build: { outDir: mode === "staging" ? "dist-staging" : "dist" } })`;
+    await withProject(body, ["dist", "dist-staging"], async (dir) => {
+      const staging = await prerenderIn(dir, "staging");
+      const stagingBuild = await viteBuildConfig(dir, "staging");
+      expect(staging.outDir).toBe(path.join(dir, "dist-staging"));
+      expect(staging.outDir).toBe(path.resolve(stagingBuild.root, stagingBuild.build.outDir));
+
+      const fallback = await prerenderIn(dir);
+      const fallbackBuild = await viteBuildConfig(dir, undefined);
+      expect(fallback.outDir).toBe(path.join(dir, "dist"));
+      expect(fallback.outDir).toBe(path.resolve(fallbackBuild.root, fallbackBuild.build.outDir));
+    });
+  }, 30_000);
 });

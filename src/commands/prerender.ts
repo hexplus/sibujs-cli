@@ -20,10 +20,11 @@ export interface PrerenderCommandOptions {
   /** Vite config file (default: Vite's lookup). */
   config?: string;
   /**
-   * Vite mode the config is resolved in, as for `vite build --mode` (default:
-   * `production`). Use the mode the build ran in, so `.env.<mode>` and a
-   * mode-dependent config match it. A number is accepted because the argument
-   * parser reads `--mode 2` as one.
+   * Vite mode the config is resolved in, as for `vite build --mode`: it wins
+   * over a `mode` set in the Vite config, which wins over `production`. Use
+   * the mode the build ran in, so `.env.<mode>` and a mode-dependent config
+   * match it. A number is accepted because the argument parser reads
+   * `--mode 2` as one.
    */
   mode?: string | number;
   /** Project directory (default: the current directory). */
@@ -95,10 +96,19 @@ export async function prerenderCommand(options: PrerenderCommandOptions = {}): P
     mode: string,
     defaultNodeEnv: string,
   ) => Promise<ResolvedViteConfig>;
+  // A `--mode` goes in the inline config, as `vite build --mode` puts it: there
+  // it outranks a `mode` set in the Vite config file. The third argument is
+  // only the fallback, which the config file's `mode` overrides.
+  const mode = options.mode === undefined || options.mode === "" ? undefined : String(options.mode);
   const config = await resolveConfig(
-    { root: cwd, configFile: options.config ? path.resolve(cwd, options.config) : undefined, logLevel: "warn" },
+    {
+      root: cwd,
+      configFile: options.config ? path.resolve(cwd, options.config) : undefined,
+      logLevel: "warn",
+      ...(mode !== undefined ? { mode } : {}),
+    },
     "build",
-    options.mode === undefined || options.mode === "" ? "production" : String(options.mode),
+    "production",
     "production",
   );
 

@@ -287,13 +287,23 @@ describe("--mode, --config and -- pass-through reach Vite", () => {
   it("dev puts the -- arguments first, then --port/--host and the forwarded flags", () => {
     const { calls, options } = runner();
     dev({ port: 4000, host: true, mode: "staging", passthrough: ["--strictPort", "--open"] }, options);
-    expect(calls[0].args).toEqual([FAKE_VITE, "--strictPort", "--open", "--port", "4000", "--host", "--mode", "staging"]);
+    expect(calls[0].args).toEqual([
+      FAKE_VITE,
+      "dev",
+      "--strictPort",
+      "--open",
+      "--port",
+      "4000",
+      "--host",
+      "--mode",
+      "staging",
+    ]);
   });
 
   it("a positional after -- is never read as the value of a bare --host or --ssr", () => {
     const { calls, options } = runner();
     dev({ host: true, passthrough: ["apps/admin"] }, options);
-    expect(calls[0].args).toEqual([FAKE_VITE, "apps/admin", "--host"]);
+    expect(calls[0].args).toEqual([FAKE_VITE, "dev", "apps/admin", "--host"]);
     build({ ssr: true, passthrough: ["apps/admin"] }, options);
     expect(calls[1].args).toEqual([FAKE_VITE, "build", "apps/admin", "--ssr"]);
   });
@@ -349,6 +359,33 @@ describe("--mode, --config and -- pass-through reach Vite", () => {
     ]);
   });
 
+  it.each([
+    [["build"], ["dev", "build"]],
+    [["preview"], ["dev", "preview"]],
+    [["optimize"], ["dev", "optimize"]],
+    [["my-app"], ["dev", "my-app"]],
+    [["--host", "0.0.0.0"], ["dev", "--host", "0.0.0.0"]],
+    [["build", "--strictPort"], ["dev", "build", "--strictPort"]],
+  ])("dev -- %j never runs another Vite command: vite %j", (passthrough, expected) => {
+    const { calls, options } = runner();
+    dev({ passthrough }, options);
+    expect(calls[0].args).toEqual([FAKE_VITE, ...expected]);
+  });
+
+  it("dev -- build keeps build a root when sibujs adds --port, --host and --mode", () => {
+    const { calls, options } = runner();
+    dev({ port: 4000, host: true, mode: "staging", passthrough: ["build"] }, options);
+    expect(calls[0].args).toEqual([FAKE_VITE, "dev", "build", "--port", "4000", "--host", "--mode", "staging"]);
+  });
+
+  it("dev without -- arguments passes Vite the same arguments as before", () => {
+    const { calls, options } = runner();
+    dev({}, options);
+    dev({ port: 3000, host: "0.0.0.0", mode: "staging" }, options);
+    expect(calls[0].args).toEqual([FAKE_VITE]);
+    expect(calls[1].args).toEqual([FAKE_VITE, "--port", "3000", "--host", "0.0.0.0", "--mode", "staging"]);
+  });
+
   it("an empty pass-through list adds nothing", () => {
     const { calls, options } = runner();
     dev({ passthrough: [] }, options);
@@ -365,7 +402,7 @@ describe("--mode, --config and -- pass-through reach Vite", () => {
     const { calls, options } = runner();
     const config = "vite.config.ts; touch /tmp/pwned";
     dev({ config, passthrough: ["$(id)", "a b"] }, options);
-    expect(calls[0].args).toEqual([FAKE_VITE, "$(id)", "a b", "--config", config]);
+    expect(calls[0].args).toEqual([FAKE_VITE, "dev", "$(id)", "a b", "--config", config]);
     expect(calls[0].options.shell).toBe(false);
   });
 

@@ -85,10 +85,8 @@ async function importFromProject(cwd: string, pkg: string, subpath = "."): Promi
 export async function prerenderCommand(options: PrerenderCommandOptions = {}): Promise<number> {
   const cwd = path.resolve(options.cwd ?? process.cwd());
   let vite: Record<string, unknown>;
-  let build: Record<string, unknown>;
   try {
     vite = await importFromProject(cwd, "vite");
-    build = await importFromProject(cwd, "sibujs", "./build");
   } catch (err) {
     console.error(pc.red(`✖ ${(err as Error).message}`));
     return 1;
@@ -117,6 +115,17 @@ export async function prerenderCommand(options: PrerenderCommandOptions = {}): P
     "production",
     "production",
   );
+
+  // The renderer is the `sibujs` of the app being rendered: found from the
+  // resolved root, so a workspace app with its own sibujs uses that one, and
+  // one without falls back to the copy hoisted above it.
+  let build: Record<string, unknown>;
+  try {
+    build = await importFromProject(path.resolve(config.root), "sibujs", "./build");
+  } catch (err) {
+    console.error(pc.red(`✖ ${(err as Error).message}`));
+    return 1;
+  }
 
   const plugin = config.plugins.find((p) => p?.name === "sibu-vite-plugin");
   const configured = plugin?.api?.prerender;

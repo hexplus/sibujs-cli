@@ -186,7 +186,30 @@ describe("sibujs prerender with Vite's own config resolution", () => {
     return vite.resolveConfig({ root, mode, logLevel: "silent" }, "build", "production", "production");
   }
 
-  /** A project with a `vite.config.mjs` body, the real Vite linked in, and a build in each `outDirs`. */
+  /**
+   * A stand-in `sibujs` of `version` in `dir/node_modules`, whose `prerender`
+   * records the context it is given and its own version as `renderer`.
+   */
+  function fakeSibujs(dir: string, version: string) {
+    const pkg = path.join(dir, "node_modules", "sibujs");
+    fs.mkdirSync(pkg, { recursive: true });
+    fs.writeFileSync(
+      path.join(pkg, "package.json"),
+      JSON.stringify({ name: "sibujs", version, exports: { "./build": { import: "./build.mjs" } } }),
+    );
+    fs.writeFileSync(
+      path.join(pkg, "build.mjs"),
+      `export async function prerender(options, ctx) {
+        globalThis.__sibuPrerenderContexts.push({ ...ctx, renderer: ${JSON.stringify(version)} });
+        return [];
+      }`,
+    );
+  }
+
+  /**
+   * A project with a `vite.config.mjs` body, the real Vite linked in, sibujs
+   * 5.0.3 installed at its top, and a build in each `outDirs`.
+   */
   function project(configBody: string, outDirs: string[] = ["dist"]) {
     // The long form of the path, as Vite resolves the root: on Windows the
     // temp directory can be an 8.3 short name (`C:\Users\RUNNER~1\...`).
@@ -202,17 +225,7 @@ describe("sibujs prerender with Vite's own config resolution", () => {
       `const sibu = { name: "sibu-vite-plugin", api: { prerender: { server: "src/entry-server.ts" } } };
       export default ${configBody};`,
     );
-    write(
-      "node_modules/sibujs/package.json",
-      JSON.stringify({ name: "sibujs", exports: { "./build": { import: "./build.mjs" } } }),
-    );
-    write(
-      "node_modules/sibujs/build.mjs",
-      `export async function prerender(options, ctx) {
-        globalThis.__sibuPrerenderContexts.push(ctx);
-        return [];
-      }`,
-    );
+    fakeSibujs(dir, "5.0.3");
     fs.symlinkSync(viteDir, path.join(dir, "node_modules", "vite"), "junction");
     return dir;
   }
@@ -287,6 +300,30 @@ describe("sibujs prerender with Vite's own config resolution", () => {
         expect(path.resolve(ctx.root)).toBe(path.join(dir, root));
         expect(ctx.outDir).toBe(path.join(dir, root, "dist"));
       }
+    });
+  }, 30_000);
+
+  it("renders a workspace app with the sibujs installed in that app, not the workspace's", async () => {
+    const body = `{ plugins: [sibu], root: "apps/admin" }`;
+    await withProject(body, ["apps/admin/dist"], async (dir) => {
+      fakeSibujs(path.join(dir, "apps/admin"), "5.1.0");
+      const ctx = await prerenderIn(dir, undefined, true);
+      expect(ctx.renderer).toBe("5.1.0");
+      expect(ctx.outDir).toBe(path.join(dir, "apps/admin/dist"));
+    });
+  }, 30_000);
+
+  it("finds the renderer from the mode's root: the app's own sibujs, else the hoisted one", async () => {
+    const body = `({ mode }) => ({ plugins: [sibu], root: mode === "staging" ? "apps/staging" : "apps/site" })`;
+    await withProject(body, ["apps/site/dist", "apps/staging/dist"], async (dir) => {
+      fakeSibujs(path.join(dir, "apps/staging"), "5.1.0");
+      const staging = await prerenderIn(dir, "staging", true);
+      expect(staging.renderer).toBe("5.1.0");
+      expect(staging.outDir).toBe(path.join(dir, "apps/staging/dist"));
+
+      const site = await prerenderIn(dir, undefined, true);
+      expect(site.renderer).toBe("5.0.3");
+      expect(site.outDir).toBe(path.join(dir, "apps/site/dist"));
     });
   }, 30_000);
 

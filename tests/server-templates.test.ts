@@ -327,6 +327,84 @@ describe("sibujs prerender with Vite's own config resolution", () => {
     });
   }, 30_000);
 
+  /**
+   * Separate directories: `runner` (where the command runs, Vite linked in),
+   * `tooling` (the Vite config, given with `--config`) and `app` (the root the
+   * config names, with the build). `install` puts a stand-in sibujs of a
+   * version in any of them; `broken` one fails to load.
+   */
+  async function separateDirs(
+    install: Partial<Record<"runner" | "tooling" | "app", string>>,
+    broken: Partial<Record<"runner" | "tooling" | "app", true>> = {},
+  ) {
+    const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "sibu-cli-prerender-dirs-")));
+    const dirs = { runner: path.join(base, "runner"), tooling: path.join(base, "tooling"), app: path.join(base, "app") };
+    for (const dir of Object.values(dirs)) {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "package.json"), JSON.stringify({ type: "module" }));
+    }
+    fs.mkdirSync(path.join(dirs.app, "dist"));
+    fs.writeFileSync(path.join(dirs.app, "dist", "index.html"), "<!doctype html>");
+    fs.writeFileSync(
+      path.join(dirs.tooling, "vite.config.mjs"),
+      `export default { root: ${JSON.stringify(dirs.app)},
+        plugins: [{ name: "sibu-vite-plugin", api: { prerender: { server: "src/entry-server.ts" } } }] };`,
+    );
+    fs.mkdirSync(path.join(dirs.runner, "node_modules"));
+    fs.symlinkSync(viteDir, path.join(dirs.runner, "node_modules", "vite"), "junction");
+    for (const [where, version] of Object.entries(install)) fakeSibujs(dirs[where as keyof typeof dirs], version);
+    for (const where of Object.keys(broken)) {
+      const build = path.join(dirs[where as keyof typeof dirs], "node_modules", "sibujs", "build.mjs");
+      fs.writeFileSync(build, `throw new Error("this renderer fails to load");`);
+    }
+
+    const contexts: Array<Record<string, any>> = [];
+    const errors: string[] = [];
+    (globalThis as any).__sibuPrerenderContexts = contexts;
+    const { log, error } = console;
+    const original = process.cwd();
+    console.log = () => {};
+    console.error = (msg: unknown) => errors.push(String(msg));
+    try {
+      process.chdir(dirs.runner);
+      const code = await prerenderCommand({ config: path.join(dirs.tooling, "vite.config.mjs") });
+      return { code, contexts, errors: errors.join("\n"), dirs };
+    } finally {
+      process.chdir(original);
+      console.log = log;
+      console.error = error;
+      delete (globalThis as any).__sibuPrerenderContexts;
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  }
+
+  it.each([
+    ["the app's own", { app: "5.2.0", tooling: "5.1.0", runner: "5.0.3" }, "5.2.0"],
+    ["the Vite config directory's, when the app has none", { tooling: "5.1.0", runner: "5.0.3" }, "5.1.0"],
+    ["the invocation directory's, when neither has one", { runner: "5.0.3" }, "5.0.3"],
+  ])("with separate tooling and app directories, renders with %s sibujs", async (_name, install, expected) => {
+    const { code, contexts, dirs } = await separateDirs(install);
+    expect(code).toBe(0);
+    expect(contexts).toHaveLength(1);
+    expect(contexts[0].renderer).toBe(expected);
+    expect(contexts[0].outDir).toBe(path.join(dirs.app, "dist"));
+  }, 30_000);
+
+  it("does not fall back past an installed sibujs that fails to load", async () => {
+    const { code, contexts, errors } = await separateDirs({ app: "5.2.0", tooling: "5.1.0" }, { app: true });
+    expect(code).toBe(1);
+    expect(contexts).toHaveLength(0);
+    expect(errors).toContain("this renderer fails to load");
+  }, 30_000);
+
+  it("names every directory it looked in when sibujs is installed in none", async () => {
+    const { code, contexts, errors, dirs } = await separateDirs({});
+    expect(code).toBe(1);
+    expect(contexts).toHaveLength(0);
+    expect(errors).toContain("sibujs is not installed in");
+    for (const dir of Object.values(dirs)) expect(errors).toContain(dir);
+  }, 30_000);
+
   it("with an explicit cwd, uses it as the root over the config's", async () => {
     const body = `{ plugins: [sibu], root: "apps/site" }`;
     await withProject(body, ["dist"], async (dir) => {

@@ -60,15 +60,29 @@ function esmEntry(entry: unknown): string | undefined {
   return undefined;
 }
 
-/** `import()` a package subpath the way the project resolves it. */
-async function importFromProject(cwd: string, pkg: string, subpath = "."): Promise<Record<string, unknown>> {
-  const require = createRequire(path.join(cwd, "package.json"));
-  // Found through Node's lookup paths rather than `require.resolve("pkg/package.json")`:
-  // a package whose export map does not list `./package.json` refuses that.
-  const manifestPath = (require.resolve.paths(pkg) ?? [])
-    .map((dir) => path.join(dir, pkg, "package.json"))
-    .find((candidate) => fs.existsSync(candidate));
-  if (!manifestPath) throw new Error(`${pkg} is not installed in ${cwd}`);
+/**
+ * `import()` a package subpath the way the project resolves it, from the first
+ * of `dirs` the package is installed for. Only a missing package moves on to
+ * the next directory: an installed one that fails to load throws.
+ */
+async function importFromProject(
+  dirs: string | readonly string[],
+  pkg: string,
+  subpath = ".",
+): Promise<Record<string, unknown>> {
+  const from = [...new Set((typeof dirs === "string" ? [dirs] : dirs).map((dir) => path.resolve(dir)))];
+  let require: NodeRequire | undefined;
+  let manifestPath: string | undefined;
+  for (const dir of from) {
+    require = createRequire(path.join(dir, "package.json"));
+    // Found through Node's lookup paths rather than `require.resolve("pkg/package.json")`:
+    // a package whose export map does not list `./package.json` refuses that.
+    manifestPath = (require.resolve.paths(pkg) ?? [])
+      .map((lookup) => path.join(lookup, pkg, "package.json"))
+      .find((candidate) => fs.existsSync(candidate));
+    if (manifestPath) break;
+  }
+  if (!require || !manifestPath) throw new Error(`${pkg} is not installed in ${from.join(", ")}`);
   const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf8")) as { exports?: Record<string, unknown> };
   const entry = esmEntry(manifest.exports?.[subpath]);
   const target = entry
@@ -118,10 +132,12 @@ export async function prerenderCommand(options: PrerenderCommandOptions = {}): P
 
   // The renderer is the `sibujs` of the app being rendered: found from the
   // resolved root, so a workspace app with its own sibujs uses that one, and
-  // one without falls back to the copy hoisted above it.
+  // one without falls back to the copy hoisted above it. Not installed there,
+  // it is looked for next to the Vite config, then where the command was run.
   let build: Record<string, unknown>;
   try {
-    build = await importFromProject(path.resolve(config.root), "sibujs", "./build");
+    const from = [config.root, ...(config.configFile ? [path.dirname(config.configFile)] : []), cwd];
+    build = await importFromProject(from, "sibujs", "./build");
   } catch (err) {
     console.error(pc.red(`✖ ${(err as Error).message}`));
     return 1;

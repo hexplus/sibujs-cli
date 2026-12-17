@@ -7,7 +7,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { build } from "../src/commands/build";
 import { dev } from "../src/commands/dev";
 import { preview } from "../src/commands/preview";
-import { buildServerArgs, parsePort, resolveViteBin, runVite, ViteNotFoundError } from "../src/lib/vite-runner";
+import {
+  buildForwardArgs,
+  readRawOption,
+  buildServerArgs,
+  parsePort,
+  passthroughConflict,
+  resolveViteBin,
+  runVite,
+  ViteNotFoundError,
+} from "../src/lib/vite-runner";
 
 /**
  * Regression tests for the shell-injection defect.
@@ -264,6 +273,178 @@ describe("argument forwarding is preserved", () => {
   });
 });
 
+describe("--mode, --config and -- pass-through reach Vite", () => {
+  const runner = () => {
+    const fake = makeFakeSpawn();
+    return { ...fake, options: { spawnFn: fake.spawnFn, resolveBin, cwd: "/proj", onClose: () => {} } };
+  };
+
+  it("dev --mode --config", () => {
+    const { calls, options } = runner();
+    dev({ mode: "staging", config: "vite.admin.config.ts" }, options);
+    expect(calls[0].args).toEqual([FAKE_VITE, "--mode", "staging", "--config", "vite.admin.config.ts"]);
+  });
+
+  it("dev puts the -- arguments first, then --port/--host and the forwarded flags", () => {
+    const { calls, options } = runner();
+    dev({ port: 4000, host: true, mode: "staging", passthrough: ["--strictPort", "--open"] }, options);
+    expect(calls[0].args).toEqual([
+      FAKE_VITE,
+      "dev",
+      "--strictPort",
+      "--open",
+      "--port",
+      "4000",
+      "--host",
+      "--mode",
+      "staging",
+    ]);
+  });
+
+  it("a positional after -- is never read as the value of a bare --host or --ssr", () => {
+    const { calls, options } = runner();
+    dev({ host: true, passthrough: ["apps/admin"] }, options);
+    expect(calls[0].args).toEqual([FAKE_VITE, "dev", "apps/admin", "--host"]);
+    build({ ssr: true, passthrough: ["apps/admin"] }, options);
+    expect(calls[1].args).toEqual([FAKE_VITE, "build", "apps/admin", "--ssr"]);
+  });
+
+  it.each([
+    [["--outDir", "build/server"]],
+    [["--outDir=build/server"]],
+    [["--out-dir", "build/server"]],
+    [["--out-dir=build/server"]],
+  ])("build --ssr <entry> -- %j keeps that output directory, without --outDir dist-server", (passthrough) => {
+    const { calls, options } = runner();
+    build({ ssr: "src/entry-server.ts", passthrough }, options);
+    expect(calls[0].args).toEqual([FAKE_VITE, "build", ...passthrough, "--ssr", "src/entry-server.ts"]);
+    expect(calls[0].args).not.toContain("dist-server");
+  });
+
+  it("build --ssr <entry> leaves out its --outDir dist-server when -- gives an --outDir", () => {
+    const { calls, options } = runner();
+    build({ ssr: "src/entry-server.ts", passthrough: ["--outDir", "build/server"] }, options);
+    expect(calls[0].args).toEqual([FAKE_VITE, "build", "--outDir", "build/server", "--ssr", "src/entry-server.ts"]);
+    build({ ssr: "src/entry-server.ts", passthrough: ["--outDir=out"] }, options);
+    expect(calls[1].args).toEqual([FAKE_VITE, "build", "--outDir=out", "--ssr", "src/entry-server.ts"]);
+  });
+
+  it("build --mode --config with --ssr <entry> and pass-through", () => {
+    const { calls, options } = runner();
+    build(
+      { ssr: "src/entry-server.ts", mode: "staging", config: "apps/admin/vite.config.ts", passthrough: ["--sourcemap"] },
+      options,
+    );
+    expect(calls[0].args).toEqual([
+      FAKE_VITE,
+      "build",
+      "--sourcemap",
+      "--ssr",
+      "src/entry-server.ts",
+      "--outDir",
+      "dist-server",
+      "--mode",
+      "staging",
+      "--config",
+      "apps/admin/vite.config.ts",
+    ]);
+  });
+
+  it("build with only pass-through arguments", () => {
+    const { calls, options } = runner();
+    build({ passthrough: ["--emptyOutDir"] }, options);
+    expect(calls[0].args).toEqual([FAKE_VITE, "build", "--emptyOutDir"]);
+  });
+
+  it("preview --mode --config --port and pass-through", () => {
+    const { calls, options } = runner();
+    preview({ port: 5000, mode: "staging", config: "vite.admin.config.ts", passthrough: ["--strictPort"] }, options);
+    expect(calls[0].args).toEqual([
+      FAKE_VITE,
+      "preview",
+      "--strictPort",
+      "--port",
+      "5000",
+      "--mode",
+      "staging",
+      "--config",
+      "vite.admin.config.ts",
+    ]);
+  });
+
+  it.each([
+    [["build"], ["dev", "build"]],
+    [["preview"], ["dev", "preview"]],
+    [["optimize"], ["dev", "optimize"]],
+    [["my-app"], ["dev", "my-app"]],
+    [["--host", "0.0.0.0"], ["dev", "--host", "0.0.0.0"]],
+    [["build", "--strictPort"], ["dev", "build", "--strictPort"]],
+  ])("dev -- %j never runs another Vite command: vite %j", (passthrough, expected) => {
+    const { calls, options } = runner();
+    dev({ passthrough }, options);
+    expect(calls[0].args).toEqual([FAKE_VITE, ...expected]);
+  });
+
+  it("dev -- build keeps build a root when sibujs adds --port, --host and --mode", () => {
+    const { calls, options } = runner();
+    dev({ port: 4000, host: true, mode: "staging", passthrough: ["build"] }, options);
+    expect(calls[0].args).toEqual([FAKE_VITE, "dev", "build", "--port", "4000", "--host", "--mode", "staging"]);
+  });
+
+  it("dev without -- arguments passes Vite the same arguments as before", () => {
+    const { calls, options } = runner();
+    dev({}, options);
+    dev({ port: 3000, host: "0.0.0.0", mode: "staging" }, options);
+    expect(calls[0].args).toEqual([FAKE_VITE]);
+    expect(calls[1].args).toEqual([FAKE_VITE, "--port", "3000", "--host", "0.0.0.0", "--mode", "staging"]);
+  });
+
+  it("an empty pass-through list adds nothing", () => {
+    const { calls, options } = runner();
+    dev({ passthrough: [] }, options);
+    expect(calls[0].args).toEqual([FAKE_VITE]);
+  });
+
+  it("forwards a numeric --mode (as the argument parser delivers it) as a string", () => {
+    expect(buildForwardArgs({ mode: 2 }, () => {
+      throw new Error("unexpected");
+    })).toEqual(["--mode", "2"]);
+  });
+
+  it("keeps hostile --config and pass-through values as single inert argv elements", () => {
+    const { calls, options } = runner();
+    const config = "vite.config.ts; touch /tmp/pwned";
+    dev({ config, passthrough: ["$(id)", "a b"] }, options);
+    expect(calls[0].args).toEqual([FAKE_VITE, "dev", "$(id)", "a b", "--config", config]);
+    expect(calls[0].options.shell).toBe(false);
+  });
+
+  it.each([
+    [["--mode", "010"], ["010"]],
+    [["--mode=1e3"], ["1e3"]],
+    [["-m", "staging"], ["staging"]],
+    [["-m=staging"], ["staging"]],
+    [["--mode="], [""]],
+    [["--mode"], [""]],
+    [["--mode", "a", "--mode", "b"], ["a", "b"]],
+    [["--port", "3000", "--", "--mode", "x"], []],
+  ] as const)("readRawOption reads %j as typed", (argv, values) => {
+    expect(readRawOption(argv, "--mode", "-m")).toEqual(values);
+  });
+
+  it.each([
+    ["--mode", { mode: "" }, ""],
+    ["--mode", { mode: "--open" }, "--open"],
+    ["--config", { config: "-x" }, "-x"],
+  ] as const)("refuses %s %j before anything is spawned", (flag, value, raw) => {
+    const onInvalid = vi.fn((): never => {
+      throw new Error("invalid");
+    });
+    expect(() => buildForwardArgs(value, onInvalid)).toThrow("invalid");
+    expect(onInvalid).toHaveBeenCalledWith(flag, raw);
+  });
+});
+
 describe("exit-code propagation and signal forwarding", () => {
   it("propagates the child's exit code", () => {
     const { children, spawnFn } = makeFakeSpawn();
@@ -307,7 +488,113 @@ describe("exit-code propagation and signal forwarding", () => {
   });
 });
 
-describe("invalid ports at the CLI boundary", () => {
+describe("a flag sibujs passes is not set again after --", () => {
+  it.each([
+    [["--mode", "staging"], ["--mode", "production"], "--mode", "--mode"],
+    [["--mode", "staging"], ["--mode=production"], "--mode", "--mode=production"],
+    [["--mode", "staging"], ["-m", "production"], "--mode", "-m"],
+    [["--mode", "staging"], ["-m=production"], "--mode", "-m=production"],
+    [["--config", "a.ts"], ["-c", "b.ts"], "--config", "-c"],
+    [["--config", "a.ts"], ["--config=b.ts"], "--config", "--config=b.ts"],
+    [["--port", "3000"], ["--port=4000"], "--port", "--port=4000"],
+    [["--host"], ["--host", "0.0.0.0"], "--host", "--host"],
+    [["--ssr", "src/entry-server.ts"], ["--ssr"], "--ssr", "--ssr"],
+  ])("sibujs %j with -- %j is a conflict on %s", (added, passthrough, flag, arg) => {
+    expect(passthroughConflict({ passthrough }, added)).toEqual({ flag, arg });
+  });
+
+  it.each([
+    [[], ["--mode", "production"]],
+    [["--mode", "staging"], ["--strictPort", "apps/admin"]],
+    [["--mode", "staging"], ["--modeX"]],
+    [["--ssr", "src/entry-server.ts", "--outDir", "dist-server"], ["--emptyOutDir"]],
+    [["--config", "a.ts"], ["--configLoader", "runner"]],
+  ])("sibujs %j with -- %j is no conflict", (added, passthrough) => {
+    expect(passthroughConflict({ passthrough }, added)).toBeUndefined();
+  });
+
+  function refused(run: (options: { spawnFn: never; resolveBin: typeof resolveBin; cwd: string }) => void) {
+    const { calls, spawnFn } = makeFakeSpawn();
+    const errors: string[] = [];
+    const error = vi.spyOn(console, "error").mockImplementation((msg?: unknown) => {
+      errors.push(String(msg));
+    });
+    const exit = vi.spyOn(process, "exit").mockImplementation(((code?: number) => {
+      throw new Error(`exit ${code}`);
+    }) as never);
+    try {
+      expect(() => run({ spawnFn, resolveBin, cwd: "/proj" })).toThrow("exit 1");
+    } finally {
+      error.mockRestore();
+      exit.mockRestore();
+    }
+    expect(calls).toHaveLength(0);
+    return errors.join("\n");
+  }
+
+  it("build --mode staging -- --mode production exits before Vite starts", () => {
+    const output = refused((o) => build({ mode: "staging", passthrough: ["--mode", "production"] }, o));
+    expect(output).toContain("--mode is given twice");
+    expect(output).toContain('"--mode"');
+  });
+
+  it.each(["constructor", "toString", "__proto__", "hasOwnProperty"])(
+    "a --mode or --config value named %s is no flag and no conflict",
+    (value) => {
+      expect(passthroughConflict({ passthrough: ["--emptyOutDir"] }, ["--mode", value])).toBeUndefined();
+      expect(passthroughConflict({ passthrough: [value] }, ["--config", value])).toBeUndefined();
+      const { calls, spawnFn } = makeFakeSpawn();
+      build({ mode: value, config: value, passthrough: ["--emptyOutDir"] }, { spawnFn, resolveBin, cwd: "/proj", onClose: () => {} });
+      expect(calls[0].args).toEqual([FAKE_VITE, "build", "--emptyOutDir", "--mode", value, "--config", value]);
+    },
+  );
+
+  it.each([
+    ["build", (o: never) => build({ mode: "staging", passthrough: ["--"] }, o)],
+    ["build --ssr", (o: never) => build({ ssr: "src/entry-server.ts", passthrough: ["--sourcemap", "--", "x"] }, o)],
+    ["dev", (o: never) => dev({ port: 4000, passthrough: ["apps/admin", "--"] }, o)],
+    ["preview", (o: never) => preview({ passthrough: ["--"] }, o)],
+  ])("%s refuses a second -- after --, which would drop the flags after it", (_name, run) => {
+    const output = refused((o) => run(o as never));
+    expect(output).toContain("A second -- is not passed to Vite");
+  });
+
+  it.each([
+    ["dev --host=-- --mode staging", "Invalid --host", (o: never) => dev({ host: "--", mode: "staging" }, o)],
+    ["dev --host=-m", "Invalid --host", (o: never) => dev({ host: "-m", passthrough: ["apps/admin"] }, o)],
+    ["preview --host=-- --port 5000", "Invalid --host", (o: never) => preview({ host: "--", port: 5000 }, o)],
+    ["build --ssr=-- --mode staging", "Invalid --ssr", (o: never) => build({ ssr: "--", mode: "staging" }, o)],
+    ["build --ssr=-m", "Invalid --ssr", (o: never) => build({ ssr: "-m", passthrough: ["--sourcemap"] }, o)],
+  ])("%s exits before Vite starts: Vite would read the value as a flag", (_name, message, run) => {
+    const output = refused((o) => run(o as never));
+    expect(output).toContain(message);
+    expect(output).toContain('that does not start with "-"');
+  });
+
+  it("buildServerArgs refuses a host that starts with - through onInvalidHost", () => {
+    const onInvalidHost = vi.fn((value: string): never => {
+      throw new Error(`invalid host ${value}`);
+    });
+    const onInvalidPort = (): never => {
+      throw new Error("unexpected");
+    };
+    expect(() => buildServerArgs({ host: "--" }, onInvalidPort, onInvalidHost)).toThrow("invalid host --");
+    expect(() => buildServerArgs({ host: "-x" }, onInvalidPort, onInvalidHost)).toThrow("invalid host -x");
+    expect(buildServerArgs({ host: "a-b.local" }, onInvalidPort, onInvalidHost)).toEqual(["--host", "a-b.local"]);
+    expect(onInvalidHost).toHaveBeenCalledTimes(2);
+  });
+
+  it("dev --config and preview --port refuse the same flag after --", () => {
+    expect(refused((o) => dev({ config: "a.ts", passthrough: ["build", "-c=b.ts"] }, o))).toContain(
+      "--config is given twice",
+    );
+    expect(refused((o) => preview({ port: 5000, passthrough: ["--port", "6000"] }, o))).toContain(
+      "--port is given twice",
+    );
+  });
+});
+
+describe("the CLI boundary: --port, --mode, --config and -- arguments", () => {
   const CLI = path.resolve(__dirname, "..", "dist", "index.js");
   let dir: string;
 
@@ -321,8 +608,12 @@ describe("invalid ports at the CLI boundary", () => {
   });
 
   function runDev(args: string[]) {
+    return runCli(["dev", ...args]);
+  }
+
+  function runCli(args: string[]) {
     try {
-      execFileSync(process.execPath, [CLI, "dev", ...args], {
+      execFileSync(process.execPath, [CLI, ...args], {
         cwd: dir,
         encoding: "utf-8",
         stdio: ["ignore", "pipe", "pipe"],
@@ -348,6 +639,47 @@ describe("invalid ports at the CLI boundary", () => {
     expect(result.code).not.toBe(0);
     expect(result.output).toContain("Invalid --port");
     expect(result.output).not.toContain("at Object.");
+  });
+
+  it.each([
+    ["build", "--mode", "constructor", "--", "--emptyOutDir"],
+    ["dev", "--config", "toString", "--", "--strictPort"],
+    ["preview", "--mode", "__proto__", "--", "--strictPort"],
+    ["dev", "--mode", "staging", "--config", "vite.admin.config.ts"],
+    ["dev", "-m", "staging", "-c", "vite.admin.config.ts", "--", "--strictPort"],
+    ["build", "--mode", "staging", "--config", "vite.admin.config.ts", "--", "--sourcemap"],
+    ["preview", "--mode", "staging", "--config", "vite.admin.config.ts", "--", "--strictPort"],
+  ])("accepts %s with --mode, --config and -- arguments (fails only on the missing Vite)", (...argv) => {
+    const result = runCli(argv);
+    expect(result.code).not.toBe(0);
+    expect(result.output).not.toContain("Unknown option");
+    expect(result.output).toContain("Could not find Vite");
+  });
+
+  it.each([
+    [["build", "--mode", "staging", "--", "--mode", "production"], "--mode is given twice"],
+    [["dev", "-m", "staging", "--", "-m=production"], "--mode is given twice"],
+    [["preview", "--config", "a.ts", "--", "-c", "b.ts"], "--config is given twice"],
+    [["build", "--mode", "staging", "--", "--"], "A second -- is not passed to Vite"],
+    [["dev", "--", "--strictPort", "--", "--port", "4000"], "A second -- is not passed to Vite"],
+    [["dev", "--host=--", "--mode", "staging"], "Invalid --host"],
+    [["preview", "--host=-m", "--port", "5000"], "Invalid --host"],
+    [["build", "--ssr=--", "--mode", "staging"], "Invalid --ssr"],
+  ])("%j exits with code 1 before Vite starts", (argv, message) => {
+    const result = runCli(argv);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain(message);
+    expect(result.output).not.toContain("Could not find Vite");
+  });
+
+  it.each([
+    ["dev", "--mode=--open", "Invalid --mode"],
+    ["build", "--config=-x", "Invalid --config"],
+  ])("%s rejects %s with a clear message", (command, arg, message) => {
+    const result = runCli([command, arg]);
+    expect(result.code).toBe(1);
+    expect(result.output).toContain(message);
+    expect(result.output).not.toContain("Could not find Vite");
   });
 
   it("rejects a separated negative port without crashing", () => {

@@ -6,6 +6,60 @@ This project follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.9.0] - 2026-12-16
+
+### Fixed: new projects register `sibuVitePlugin()`, so dev warnings show
+
+The `vite.config.ts` that `sibujs create` writes for the default, `--tailwind`,
+`--router` and `--ui` projects had no SibuJS plugin. `__SIBU_DEV__` was never
+defined in the browser, so every SibuJS development warning (a lone class-like
+string rendered as text, for example) was silently off in `sibujs dev`. Every
+generated config now imports `sibuVitePlugin` from `sibujs/build` and registers
+it, as the `--prerender` and `--ssr` configs already did.
+
+What you might notice in a new project: development warnings in the browser
+console during `sibujs dev`; in `sibujs build`, the warnings are removed, `html`
+tagged templates are compiled at build time and sibujs factory calls are
+marked pure for tree-shaking. Existing projects are not changed: add
+`import { sibuVitePlugin } from "sibujs/build"` and `sibuVitePlugin()` to
+`plugins` to get the same.
+
+### Fixed: the generated `tsconfig.json` includes the ES2022 library
+
+The template's `"lib": ["ES2020", "DOM", "DOM.Iterable"]` lacked the types for
+`Object.hasOwn` and the `Error` `cause` option, which the SibuJS runtime uses.
+It is now `"lib": ["ES2022", "DOM", "DOM.Iterable"]`. `"target"` stays
+`"ES2020"`: newer syntax targets such as class static blocks need Safari 16.4,
+above the SibuJS browser floor of Chrome/Edge 93, Firefox 92 and Safari 15.4.
+
+### Added: `--mode`, `--config` and `--` arguments for `dev`, `build` and `preview`
+
+`sibujs dev`, `sibujs build` and `sibujs preview` accept `-m, --mode <mode>`
+and `-c, --config <file>` and forward them to Vite, so a package with several
+Vite apps can run each one (`sibujs build --config vite.admin.config.ts`).
+Everything after `--` is passed to Vite verbatim (`sibujs dev -- --strictPort`),
+before the flags sibujs adds, so a positional among them (a root such as
+`apps/admin`) is never read as the value of a bare `--host` or `--ssr`. With
+`--` arguments, `sibujs dev` names Vite's `dev` command (`sibujs dev -- build`
+runs `vite dev build`), so a root named `build` or `preview` is never run as
+that Vite command. With `--ssr <entry>`, an `--outDir` after `--` replaces
+`dist-server/`. Each value stays one argument and no shell is involved.
+`--mode` and `--config` are passed as typed (`--mode 010` stays `010`); a value
+that is empty or starts with `-`, or either flag given twice, exits with code 1
+before Vite starts, as does a `--host` or `--ssr` value that starts with `-`
+(`--host=--` would make Vite drop every flag after it). So does a flag sibujs passes to Vite (`--mode`, `--config`,
+`--port`, `--host`, `--ssr`) that the `--` arguments set again, in any spelling
+(`sibujs build --mode staging -- -m=production`), since Vite would silently
+keep one of the two values, and a second `--` among the `--` arguments, after
+which Vite would drop the flags sibujs adds. `sibujs prerender` gains `-m, --mode <mode>`, the mode the
+Vite config is resolved in: as with `vite build --mode`, it wins over a `mode`
+set in the Vite config, which wins over the `production` default. It also
+gains `-c` as a short form of its existing `--config`, and exits with code 1
+when given `--` arguments, which it cannot use. Commands run without these
+flags pass Vite exactly the same arguments as before.
+
+---
+
 ## [1.8.3] - 2026-12-04
 
 ### Changed: new projects start on sibujs 5.0.3

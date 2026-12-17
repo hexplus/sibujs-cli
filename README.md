@@ -53,11 +53,17 @@ sibujs create my-app --tailwind
 
 The generated project includes:
 
-- `vite.config.ts` — Vite dev server with optional Tailwind plugin
-- `tsconfig.json` — TypeScript with strict mode and bundler resolution
-- `src/main.ts` — Entry point that mounts the root component
-- `src/App.ts` — Starter app with a counter and todo list demo
-- `src/app.css` — Tailwind imports or base reset styles
+- `vite.config.ts`: the Vite config with `sibuVitePlugin()` from `sibujs/build`
+  (it defines `__SIBU_DEV__`, so SibuJS's development warnings show in
+  `sibujs dev` and are removed from `sibujs build`) and, with Tailwind, the
+  Tailwind plugin
+- `tsconfig.json`: TypeScript with strict mode and bundler resolution;
+  `lib` is `ES2022`, `DOM`, `DOM.Iterable` (the SibuJS types use
+  `Object.hasOwn` and `Error` `cause`), and `target` stays `ES2020`, inside
+  the SibuJS browser floor (Chrome/Edge 93, Firefox 92, Safari 15.4)
+- `src/main.ts`: Entry point that mounts the root component
+- `src/App.ts`: Starter app with a counter and todo list demo
+- `src/app.css`: Tailwind imports or base reset styles
 
 When `--router` is selected the project also includes:
 
@@ -465,12 +471,17 @@ sibujs dev
 sibujs dev --port 4000
 sibujs dev --host              # expose on all interfaces
 sibujs dev --host 0.0.0.0
+sibujs dev --config vite.admin.config.ts --mode staging
+sibujs dev -- --strictPort --open   # arguments after -- go to Vite
 ```
 
-| Flag                 | Description                                           |
-| -------------------- | ----------------------------------------------------- |
-| `--port <port>`    | Port number                                           |
-| `--host [address]` | Host address (bare `--host` exposes on `0.0.0.0`) |
+| Flag                    | Description                                           |
+| ----------------------- | ----------------------------------------------------- |
+| `--port <port>`         | Port number                                           |
+| `--host [address]`      | Host address (bare `--host` exposes on `0.0.0.0`)     |
+| `-m, --mode <mode>`     | Vite mode (default: `development`)                    |
+| `-c, --config <file>`   | Vite config file (default: Vite's own lookup)         |
+| `-- <args...>`          | Passed to Vite, before the flags sibujs adds          |
 
 ### `sibujs build`
 
@@ -480,11 +491,16 @@ Build the project for production using Vite.
 sibujs build
 sibujs build --ssr
 sibujs build --ssr src/entry-server.ts
+sibujs build --config vite.admin.config.ts --mode staging
+sibujs build -- --emptyOutDir       # arguments after -- go to Vite
 ```
 
-| Flag              | Description                                                        |
-| ----------------- | ------------------------------------------------------------------ |
-| `--ssr [entry]` | Build for server-side rendering; with an entry, into `dist-server/` |
+| Flag                    | Description                                                         |
+| ----------------------- | ------------------------------------------------------------------- |
+| `--ssr [entry]`         | Build for server-side rendering; with an entry, into `dist-server/` |
+| `-m, --mode <mode>`     | Vite mode (default: `production`)                                   |
+| `-c, --config <file>`   | Vite config file (default: Vite's own lookup)                       |
+| `-- <args...>`          | Passed to Vite, before the flags sibujs adds                        |
 
 ### `sibujs prerender`
 
@@ -500,7 +516,24 @@ sibujs prerender --routes /,/products/mug         # only the pages that show the
 | Flag               | Description                                                                 |
 | ------------------ | --------------------------------------------------------------------------- |
 | `--routes <list>` | Comma-separated routes; `sitemap.xml`, `robots.txt` and `404.html` are kept |
-| `--config <file>` | Vite config file                                                            |
+| `-c, --config <file>` | Vite config file                                                        |
+| `-m, --mode <mode>`   | Vite mode the config is resolved in; use the mode the build ran in. As with `vite build --mode`, it wins over a `mode` in the Vite config (default: that `mode`, else `production`) |
+
+`prerender` runs the pre-renderer in-process rather than a Vite command, so it
+takes no `--` arguments: given any, it exits with code 1.
+
+Arguments after `--` go to Vite before the flags sibujs adds, so a positional
+among them (a root such as `apps/admin`) is never read as the value of a bare
+`--host` or `--ssr`. With them, `sibujs dev` names Vite's `dev` command
+(`sibujs dev -- build` runs `vite dev build`), so a root named `build` or
+`preview` is never run as that command. With `--ssr <entry>`, an `--outDir`
+after `--` replaces `dist-server/`. `--mode` and `--config` are passed as typed
+(`--mode 010` stays `010`); either one given twice exits with code 1. So does a
+flag sibujs passes to Vite (`--mode`, `--config`, `--port`, `--host`, `--ssr`)
+that the `--` arguments set again, in any spelling (`sibujs build --mode
+staging -- -m=production`): Vite would silently keep one of the two values.
+A second `--` among the `--` arguments exits with code 1 as well: Vite stops
+reading flags there, so the ones sibujs adds after it would be dropped.
 
 ### `sibujs preview`
 
@@ -509,12 +542,16 @@ Serve the production build locally for testing.
 ```bash
 sibujs preview
 sibujs preview --port 5000
+sibujs preview --config vite.admin.config.ts
 ```
 
-| Flag                 | Description  |
-| -------------------- | ------------ |
-| `--port <port>`    | Port number  |
-| `--host [address]` | Host address |
+| Flag                    | Description                                   |
+| ----------------------- | --------------------------------------------- |
+| `--port <port>`         | Port number                                   |
+| `--host [address]`      | Host address                                  |
+| `-m, --mode <mode>`     | Vite mode (default: `production`)             |
+| `-c, --config <file>`   | Vite config file (default: Vite's own lookup) |
+| `-- <args...>`          | Passed to Vite, before the flags sibujs adds |
 
 ### Vite resolution and port validation
 
@@ -529,6 +566,16 @@ Because no shell is involved, `--host` values are passed to Vite verbatim as a
 single argument. Shell metacharacters in a host (`;`, `&`, `|`, `$(...)`,
 backticks, redirection, spaces) are inert text, not commands. Any valid IPv4,
 IPv6, hostname or wildcard value is accepted unchanged.
+
+`--mode`, `--config` and the arguments after `--` are passed the same way, one
+argv element each, in this order: the Vite command (`build`, `preview`, and
+`dev` when `sibujs dev` has `--` arguments), then the `--` arguments, then the
+command's own flags (`--port`, `--host`, `--ssr`), then `--mode`, then
+`--config`. A package with several Vite apps can therefore run each one
+(`sibujs dev --config apps/admin/vite.config.ts`). A `--mode` or `--config` value
+that is empty or starts with `-` is rejected before Vite starts, since Vite would
+read it as another flag. So is a `--host` address or a `--ssr` entry that starts
+with `-` (`--host=--` would otherwise make Vite drop every flag after it).
 
 `--port` is validated before anything is spawned: it must be a plain integer
 from 1 to 65535. `0`, negatives, decimals, values above 65535, empty values and

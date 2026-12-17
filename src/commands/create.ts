@@ -187,6 +187,84 @@ export interface CreateOptions {
   ssr?: boolean;
 }
 
+/** The resolved feature set of one `sibujs create` run. */
+export interface ScaffoldOptions {
+  /** The `name` written to package.json. */
+  pkgName: string;
+  /** Add Tailwind CSS (implied by a `theme`). */
+  tailwind: boolean;
+  /** sibujs-ui theme; `undefined` when sibujs-ui is not added. */
+  theme?: string;
+  /** Add the routing app (implied by `prerender`). */
+  router: boolean;
+  /** Add the pre-render overlay (implied by `ssr`). */
+  prerender: boolean;
+  /** Add the per-request server overlay. */
+  ssr: boolean;
+}
+
+/**
+ * Write the template files of a new project into `targetDir`: the `default`
+ * template, then each feature overlay, with every `{{PLACEHOLDER}}` filled in.
+ * Installs nothing and asks nothing, so the generated files can be checked
+ * without a network or a terminal.
+ *
+ * @param targetDir An existing, empty directory.
+ * @param options The features. The implications {@link create} applies hold
+ *   here too: a `theme` adds Tailwind, `ssr` adds `prerender`, and `prerender`
+ *   adds `router`.
+ * @param templatesDir The `templates/` directory to read; defaults to the one shipped with the CLI.
+ */
+export function scaffoldProject(
+  targetDir: string,
+  options: ScaffoldOptions,
+  templatesDir: string = TEMPLATES_DIR,
+): void {
+  const { theme } = options;
+  const useUi = theme !== undefined;
+  const useTailwind = options.tailwind || useUi;
+  const useSsr = options.ssr;
+  const usePrerender = options.prerender || useSsr;
+  const useRouter = options.router || usePrerender;
+
+  const replacements: Record<string, string> = {
+    NAME: options.pkgName,
+    SIBUJS_UI_DEP: useUi ? `,\n    "sibujs-ui": "^1.11.3"` : "",
+    TAILWIND_DEPS: useTailwind ? `,\n    "@tailwindcss/vite": "^4.3.3",\n    "tailwindcss": "^4.3.3"` : "",
+    TAILWIND_IMPORT: useTailwind ? `import tailwindcss from "@tailwindcss/vite";\n` : "",
+    TAILWIND_PLUGIN: useTailwind ? "tailwindcss(),\n    " : "",
+    TAILWIND_CSS: useTailwind
+      ? useUi
+        ? [
+            `@import "tailwindcss";`,
+            `@import "sibujs-ui/themes/base.css";`,
+            `@import "sibujs-ui/themes/default.css";`,
+            ...(theme !== "default" ? [`@import "sibujs-ui/themes/${theme}.css";`] : []),
+            `@source "../node_modules/sibujs-ui/dist";`,
+          ].join("\n")
+        : `@import "tailwindcss";\n\n${BASE_CSS}`
+      : BASE_CSS,
+  };
+
+  // Copy base template
+  copyTemplate(path.join(templatesDir, "default"), targetDir, replacements);
+
+  // Apply feature overlays (each overwrites files from the base as needed)
+  if (useUi && useRouter) {
+    // routing overlay provides main.ts, router.ts, auth.ts; ui-routing provides App.ts + pages with UI components
+    copyTemplate(path.join(templatesDir, "routing"), targetDir, replacements);
+    copyTemplate(path.join(templatesDir, "ui-routing"), targetDir, replacements);
+  } else if (useRouter) {
+    copyTemplate(path.join(templatesDir, "routing"), targetDir, replacements);
+  } else if (useUi) {
+    copyTemplate(path.join(templatesDir, "ui"), targetDir, replacements);
+  }
+  // Server rendering builds on the routing app: the route table moves to
+  // routes.ts with per-route head and render modes, and the build pre-renders it.
+  if (usePrerender) copyTemplate(path.join(templatesDir, "prerender"), targetDir, replacements);
+  if (useSsr) copyTemplate(path.join(templatesDir, "ssr"), targetDir, replacements);
+}
+
 export async function create(name?: string, options: CreateOptions = {}) {
   let projectName: string;
 
@@ -247,42 +325,14 @@ export async function create(name?: string, options: CreateOptions = {}) {
     fs.mkdirSync(targetDir, { recursive: true });
   }
 
-  const replacements: Record<string, string> = {
-    NAME: pkgName,
-    SIBUJS_UI_DEP: useUi ? `,\n    "sibujs-ui": "^1.11.3"` : "",
-    TAILWIND_DEPS: useTailwind ? `,\n    "@tailwindcss/vite": "^4.3.3",\n    "tailwindcss": "^4.3.3"` : "",
-    TAILWIND_IMPORT: useTailwind ? `import tailwindcss from "@tailwindcss/vite";\n` : "",
-    TAILWIND_PLUGIN: useTailwind ? "\n    tailwindcss(),\n  " : "",
-    TAILWIND_CSS: useTailwind
-      ? useUi
-        ? [
-            `@import "tailwindcss";`,
-            `@import "sibujs-ui/themes/base.css";`,
-            `@import "sibujs-ui/themes/default.css";`,
-            ...(theme !== "default" ? [`@import "sibujs-ui/themes/${theme}.css";`] : []),
-            `@source "../node_modules/sibujs-ui/dist";`,
-          ].join("\n")
-        : `@import "tailwindcss";\n\n${BASE_CSS}`
-      : BASE_CSS,
-  };
-
-  // Copy base template
-  copyTemplate(path.join(TEMPLATES_DIR, "default"), targetDir, replacements);
-
-  // Apply feature overlays (each overwrites files from the base as needed)
-  if (useUi && useRouter) {
-    // routing overlay provides main.ts, router.ts, auth.ts; ui-routing provides App.ts + pages with UI components
-    copyTemplate(path.join(TEMPLATES_DIR, "routing"), targetDir, replacements);
-    copyTemplate(path.join(TEMPLATES_DIR, "ui-routing"), targetDir, replacements);
-  } else if (useRouter) {
-    copyTemplate(path.join(TEMPLATES_DIR, "routing"), targetDir, replacements);
-  } else if (useUi) {
-    copyTemplate(path.join(TEMPLATES_DIR, "ui"), targetDir, replacements);
-  }
-  // Server rendering builds on the routing app: the route table moves to
-  // routes.ts with per-route head and render modes, and the build pre-renders it.
-  if (usePrerender) copyTemplate(path.join(TEMPLATES_DIR, "prerender"), targetDir, replacements);
-  if (useSsr) copyTemplate(path.join(TEMPLATES_DIR, "ssr"), targetDir, replacements);
+  scaffoldProject(targetDir, {
+    pkgName,
+    tailwind: useTailwind,
+    theme,
+    router: useRouter,
+    prerender: usePrerender,
+    ssr: useSsr,
+  });
 
   const features: string[] = [];
   if (useTailwind) features.push("Tailwind CSS");

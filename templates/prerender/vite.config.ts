@@ -8,8 +8,7 @@ import { sibuVitePlugin } from "sibujs/build";
 // can serve dist/ (see README.md).
 export default defineConfig({
   plugins: [
-    {{TAILWIND_PLUGIN}}
-    sibuVitePlugin({
+    {{TAILWIND_PLUGIN}}sibuVitePlugin({
       prerender: {
         server: "src/entry-server.ts",
         // The public URL of the site: canonical links and the sitemap use it.
